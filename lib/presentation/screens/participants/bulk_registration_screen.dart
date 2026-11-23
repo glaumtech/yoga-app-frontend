@@ -1044,6 +1044,19 @@ class BulkRegistrationScreen extends StatelessWidget {
                     style: TextStyle(color: Colors.red[700]),
                   ),
                 ),
+                if (controller.bulkPendingPaymentIds.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: controller.registrationPaymentController
+                            .isPaymentInProgress.value
+                        ? null
+                        : () => controller.retryBulkPendingPayment(),
+                    icon: const Icon(Icons.payment, size: 18),
+                    label: Text(
+                      'Pay now (${controller.bulkPendingPaymentIds.length})',
+                    ),
+                  ),
+                ],
               ],
             ),
           );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/participant_receipt_image_download.dart';
@@ -33,7 +34,10 @@ class _RegistrationSuccessPanelState extends State<RegistrationSuccessPanel> {
   final GlobalKey _receiptCaptureKey = GlobalKey();
   bool _autoDownloadStarted = false;
 
-  ParticipantModel? get participant => widget.participant;
+  /// Prefer the controller copy: it is refreshed after a late payment.
+  ParticipantModel? get participant =>
+      widget.participantController.lastRegisteredParticipant.value ??
+      widget.participant;
 
   @override
   void initState() {
@@ -57,7 +61,8 @@ class _RegistrationSuccessPanelState extends State<RegistrationSuccessPanel> {
     final registrationId = current?.id?.trim();
     if (registrationId == null ||
         registrationId.isEmpty ||
-        _autoDownloadStarted) {
+        _autoDownloadStarted ||
+        _isPaymentPending(current)) {
       return;
     }
     _autoDownloadStarted = true;
@@ -74,6 +79,94 @@ class _RegistrationSuccessPanelState extends State<RegistrationSuccessPanel> {
 
   @override
   Widget build(BuildContext context) {
+    return Obx(() => _buildPanel(context));
+  }
+
+  bool _isPaymentPending(ParticipantModel? p) {
+    final controller = widget.participantController;
+    if (controller.pendingPaymentRegistrationId.value != null) return true;
+    if (p == null) return false;
+    final status = (p.paymentStatus ?? '').trim().toUpperCase();
+    final mode = (p.paymentMode ?? '').trim().toUpperCase();
+    return status == 'PENDING' && mode == 'ONLINE';
+  }
+
+  Widget _buildPendingPaymentCard(BuildContext context) {
+    final controller = widget.participantController;
+    final busy = controller.isRetryingRegistrationPayment.value ||
+        controller.registrationPaymentController.isPaymentInProgress.value;
+    final notice = controller.registrationPaymentNotice.value.isNotEmpty
+        ? controller.registrationPaymentNotice.value
+        : 'Registration saved. Payment is pending — complete the payment to '
+            'confirm your registration.';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orange.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.hourglass_top, color: Colors.orange.shade800),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  notice,
+                  style: TextStyle(
+                    color: Colors.orange.shade900,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.end,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => controller.checkPendingRegistrationPayment(),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Check payment status'),
+              ),
+              ElevatedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => controller.retryPendingRegistrationPayment(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primaryColor,
+                  foregroundColor: Colors.white,
+                ),
+                icon: busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.payment),
+                label: const Text('Pay now'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPanel(BuildContext context) {
     final hasParticipant = participant != null;
 
     return Column(
@@ -85,6 +178,7 @@ class _RegistrationSuccessPanelState extends State<RegistrationSuccessPanel> {
             participant: participant,
           ),
         ),
+        if (_isPaymentPending(participant)) _buildPendingPaymentCard(context),
         Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),

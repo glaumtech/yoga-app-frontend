@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+
 import '../../core/constants/app_constants.dart';
 import '../../services/api_service.dart';
 import '../models/api_response.dart';
@@ -502,6 +504,115 @@ class PaymentRepository {
         'razorpay_payment_id': paymentId,
         'razorpay_signature': signature,
       },
+    );
+    return _mapDataResponse(response);
+  }
+
+  /// Save-first: one Razorpay order for registrations that are already saved.
+  Future<PaymentOrderModel> createPendingRegistrationOrder({
+    required List<int> registrationIds,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentRegistrationPendingOrder,
+      apiType: APIType.aPost,
+      body: {'registrationIds': registrationIds},
+    );
+    final mapped = _mapDataResponse(response);
+    if (!mapped.success || mapped.data == null) {
+      throw Exception(
+        mapped.message ?? 'Failed to create registration payment order',
+      );
+    }
+    return PaymentOrderModel.fromJson(mapped.data!);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> confirmPendingRegistrationPayment({
+    required String orderId,
+    required String paymentId,
+    required String signature,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentRegistrationConfirm,
+      apiType: APIType.aPost,
+      body: {
+        'razorpay_order_id': orderId,
+        'razorpay_payment_id': paymentId,
+        'razorpay_signature': signature,
+      },
+    );
+    return _mapDataResponse(response);
+  }
+
+  /// Server asks Razorpay whether [orderId] was captured and applies it if so.
+  Future<ApiResponse<Map<String, dynamic>>> reconcileOrder(String orderId) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentReconcile,
+      apiType: APIType.aPost,
+      body: {'orderId': orderId},
+    );
+    return _mapDataResponse(response);
+  }
+
+  // ------------------------------------------------ admin: pending payments
+
+  Future<ApiResponse<Map<String, dynamic>>> listPendingPayments({
+    int? competitionId,
+    int? organizationId,
+  }) async {
+    final params = <String>[
+      if (competitionId != null) 'competitionId=$competitionId',
+      if (organizationId != null) 'organizationId=$organizationId',
+    ];
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
+    final response = await _apiService.getResponse<dynamic>(
+      url: '${EndPoints.pendingPayments}$query',
+      apiType: APIType.aGet,
+    );
+    return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> checkPendingPayment({
+    required bool competition,
+    required int id,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: competition
+          ? EndPoints.pendingPaymentCompetitionCheck(id)
+          : EndPoints.pendingPaymentRegistrationCheck(id),
+      apiType: APIType.aPost,
+    );
+    return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> enablePendingPayment({
+    required bool competition,
+    required int id,
+    String? reference,
+    String? note,
+    List<int>? proofBytes,
+    String? proofFileName,
+  }) async {
+    final fields = <String, String>{};
+    if (reference != null && reference.trim().isNotEmpty) {
+      fields['reference'] = reference.trim();
+    }
+    if (note != null && note.trim().isNotEmpty) {
+      fields['note'] = note.trim();
+    }
+    http.MultipartFile? file;
+    if (proofBytes != null && proofBytes.isNotEmpty) {
+      file = http.MultipartFile.fromBytes(
+        'proof',
+        proofBytes,
+        filename: proofFileName ?? 'payment-proof.jpg',
+      );
+    }
+    final response = await _apiService.postMultipart<dynamic>(
+      url: competition
+          ? EndPoints.pendingPaymentCompetitionEnable(id)
+          : EndPoints.pendingPaymentRegistrationEnable(id),
+      fields: fields,
+      file: file,
     );
     return _mapDataResponse(response);
   }

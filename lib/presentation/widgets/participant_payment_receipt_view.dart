@@ -6,6 +6,7 @@ import '../../data/models/participant_model.dart';
 /// Payment-success receipt card (matches post-registration confirmation UI).
 class ParticipantPaymentReceiptView extends StatelessWidget {
   static const Color headerGreen = Color(0xFF18A558);
+  static const Color pendingOrange = Color(0xFFE67E22);
   static const Color pageBackground = Color(0xFFF3F4F6);
 
   final ParticipantModel? participant;
@@ -26,6 +27,16 @@ class ParticipantPaymentReceiptView extends StatelessWidget {
     final timeFormat = DateFormat('HH:mm:ss');
     final hasParticipant = participant != null;
     final hasPayment = hasParticipant && _hasPaymentDetails(participant!);
+    final paymentStatus = hasParticipant
+        ? _text(participant!.paymentStatus).toUpperCase()
+        : '';
+    // Saved registration whose payment is not done (cancelled / interrupted /
+    // awaiting manual verification) must not look like a successful payment.
+    final paymentPending = hasPayment &&
+        (paymentStatus == 'PENDING' ||
+            paymentStatus == 'CREATED' ||
+            paymentStatus == 'FAILED');
+    final headerColor = paymentPending ? pendingOrange : headerGreen;
     final detailItems = _buildDetailItems(
       hasParticipant: hasParticipant,
       hasPayment: hasPayment,
@@ -51,14 +62,22 @@ class ParticipantPaymentReceiptView extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _ReceiptHeader(
-            title: hasPayment ? 'Payment successful!' : 'Registration successful!',
+            color: headerColor,
+            icon: paymentPending ? Icons.hourglass_top_rounded : Icons.check_rounded,
+            title: paymentPending
+                ? (paymentStatus == 'FAILED'
+                    ? 'Payment not completed'
+                    : 'Payment pending')
+                : hasPayment
+                    ? 'Payment successful!'
+                    : 'Registration successful!',
             orderIdLabel: _orderIdLabel(participant),
             amountLabel: hasPayment && participant?.amount != null
                 ? '₹${participant!.amount!.toStringAsFixed(0)}'
                 : null,
           ),
-          const _ReceiptWaveDivider(
-            topColor: headerGreen,
+          _ReceiptWaveDivider(
+            topColor: headerColor,
             bottomColor: Colors.white,
           ),
           Padding(
@@ -209,6 +228,12 @@ class ParticipantPaymentReceiptView extends StatelessWidget {
         normalized == 'SUCCESSFUL') {
       return 'Successful';
     }
+    if (normalized == 'PENDING' || normalized == 'CREATED') {
+      return 'Pending (not paid)';
+    }
+    if (normalized == 'FAILED') {
+      return 'Not completed';
+    }
     return status;
   }
 }
@@ -226,11 +251,15 @@ class _DetailItem {
 }
 
 class _ReceiptHeader extends StatelessWidget {
+  final Color color;
+  final IconData icon;
   final String title;
   final String orderIdLabel;
   final String? amountLabel;
 
   const _ReceiptHeader({
+    required this.color,
+    required this.icon,
     required this.title,
     required this.orderIdLabel,
     this.amountLabel,
@@ -240,7 +269,7 @@ class _ReceiptHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      color: ParticipantPaymentReceiptView.headerGreen,
+      color: color,
       padding: const EdgeInsets.fromLTRB(20, 28, 20, 18),
       child: Column(
         children: [
@@ -258,11 +287,7 @@ class _ReceiptHeader extends StatelessWidget {
                 ),
               ],
             ),
-            child: const Icon(
-              Icons.check_rounded,
-              color: ParticipantPaymentReceiptView.headerGreen,
-              size: 40,
-            ),
+            child: Icon(icon, color: color, size: 40),
           ),
           const SizedBox(height: 16),
           Text(

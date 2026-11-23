@@ -29,6 +29,9 @@ import '../../data/models/subscription_mode_model.dart';
 import '../../data/models/subscription_package_model.dart';
 import '../../data/repositories/payment_repository.dart';
 import '../../services/razorpay_checkout_service.dart';
+import '../../data/models/google_drive_models.dart';
+import '../../data/repositories/google_drive_repository.dart';
+import '../screens/competitions/widgets/google_drive_connect_flow.dart';
 import '../widgets/pinned_scroll_views.dart';
 
 enum BrochureFileKind { image, pdf, unknown }
@@ -314,7 +317,6 @@ class CompetitionController extends GetxController {
   String _draftCompetitionName = '';
   String _draftDescription = '';
   String _draftAddress = '';
-  String _draftGoogleDriveFolderUrl = '';
   String _draftBestSchoolAwardMinParticipants = '';
   bool _isApplyingDraftText = false;
 
@@ -430,47 +432,24 @@ class CompetitionController extends GetxController {
       Rx<ChampionshipStyle?>(ChampionshipStyle.separateCategory);
   /// ONLINE | OFFLINE
   final RxString competitionMode = 'OFFLINE'.obs;
-  final TextEditingController googleDriveFolderUrlController =
-      TextEditingController();
-  final RxString googleDriveServiceAccountEmail = ''.obs;
-  final RxBool googleDriveServerConfigured = false.obs;
+  /// Google Drive for participant videos ("Google Drive for video uploads").
+  /// Everything is resolved by the backend for the signed-in organizer:
+  /// [googleDriveStatus] holds the competition's Drive, the organizer's
+  /// connections and whether the platform integration is ready.
+  final Rxn<GoogleDriveStatus> googleDriveStatus = Rxn<GoogleDriveStatus>();
+  final RxBool isLoadingGoogleDriveStatus = false.obs;
+  final RxString googleDriveStatusError = ''.obs;
 
-  /// Per-competition Google OAuth credentials for participant MP4 uploads.
-  /// Secret and refresh token are write-only: the API only says whether they
-  /// are stored, so their fields start empty and blank means "keep".
-  final TextEditingController googleDriveOauthClientIdController =
-      TextEditingController();
-  final TextEditingController googleDriveOauthClientSecretController =
-      TextEditingController();
-  final RxBool googleDriveOauthClientSecretSaved = false.obs;
-  final RxBool googleDriveOauthRefreshTokenSaved = false.obs;
-  final RxString googleDriveAccountEmail = ''.obs;
-
-  /// Bumped on every credential keystroke so Obx hints/warnings rebuild.
-  final RxInt googleDriveCredentialsRevision = 0.obs;
-
-  /// "Test Drive connection" state. The result is cleared whenever the
-  /// credentials or folder change, so it always describes the current values.
-  final RxBool isTestingGoogleDriveConnection = false.obs;
+  /// Create mode: the Drive chosen in the Connect dialog. Its competition
+  /// folder is created and assigned when the competition is saved.
+  final Rxn<GoogleDriveConnectionInfo> pendingGoogleDriveConnection =
+      Rxn<GoogleDriveConnectionInfo>();
+  final RxBool isDisconnectingGoogleDrive = false.obs;
   final RxnBool googleDriveConnectionOk = RxnBool();
   final RxString googleDriveConnectionMessage = ''.obs;
+  final GoogleDriveRepository _driveRepository = GoogleDriveRepository();
+  int _googleDriveStatusRequest = 0;
 
-  /// "Connect Google Drive" (in-app Google sign-in, no OAuth Playground).
-  /// [googleDriveOauthConnectionId] is the completed sign-in sent on save.
-  final RxString googleDriveOauthConnectionId = ''.obs;
-  final RxBool isConnectingGoogleDrive = false.obs;
-  final RxString googleDriveSignInUrl = ''.obs;
-  final RxString googleDriveOauthRedirectUriOverride = ''.obs;
-  final RxString googleDriveOauthCallbackPath =
-      EndPoints.googleDriveOAuthCallbackPath.obs;
-  String _googleDriveSavedClientId = '';
-  String _googleDrivePendingConnectionId = '';
-  Timer? _googleDrivePollTimer;
-  DateTime? _googleDrivePollDeadline;
-  bool _googleDrivePollInFlight = false;
-
-  /// Server explanation when Drive uploads cannot run at all.
-  final RxString googleDriveServerReason = ''.obs;
   /// Per-category Asanas/Challenge drafts for the redesigned create flow.
   final RxList<CompetitionCategoryConfigModel> categoryConfigDrafts =
       <CompetitionCategoryConfigModel>[].obs;
@@ -1017,29 +996,6 @@ class CompetitionController extends GetxController {
     // Load options from API
     loadOptions();
     loadOnDemandContext();
-    loadGoogleDriveConfig();
-  }
-
-  Future<void> loadGoogleDriveConfig() async {
-    try {
-      final response = await _repository.getGoogleDriveConfig();
-      if (response.success && response.data != null) {
-        googleDriveServiceAccountEmail.value =
-            response.data!['serviceAccountEmail']?.toString() ?? '';
-        googleDriveServerConfigured.value = response.data!['configured'] == true;
-        googleDriveServerReason.value =
-            response.data!['reason']?.toString() ?? '';
-        googleDriveOauthRedirectUriOverride.value =
-            response.data!['oauthRedirectUri']?.toString().trim() ?? '';
-        final callbackPath =
-            response.data!['oauthCallbackPath']?.toString().trim() ?? '';
-        if (callbackPath.isNotEmpty) {
-          googleDriveOauthCallbackPath.value = callbackPath;
-        }
-      }
-    } catch (_) {
-      // Hint text stays empty if the config endpoint is unavailable.
-    }
   }
 
   Future<void> loadOnDemandContext() async {
@@ -1439,10 +1395,6 @@ class CompetitionController extends GetxController {
     competitionNameController.dispose();
     descriptionController.dispose();
     addressController.dispose();
-    googleDriveFolderUrlController.dispose();
-    googleDriveOauthClientIdController.dispose();
-    googleDriveOauthClientSecretController.dispose();
-    _googleDrivePollTimer?.cancel();
     searchController.dispose();
     super.onClose();
   }
@@ -1502,6 +1454,112 @@ class CompetitionController extends GetxController {
       return 'Step 2 — Choose On Demand plan';
     }
     return 'Step 2 — Choose a plan';
+  }
+
+  /// Competition ids whose maintenance payment is being processed (list UI).
+  final RxSet<String> competitionPaymentsInProgress = <String>{}.obs;
+
+  /// Pays the maintenance fee for an already-saved On Demand competition.
+  /// Returns true when the payment was confirmed (registration is now open).
+  Future<bool> _payForSavedCompetition({
+    required int competitionId,
+    required String description,
+  }) async {
+    if (isProcessingCompetitionPayment.value) return false;
+    isProcessingCompetitionPayment.value = true;
+    competitionPaymentsInProgress.add('$competitionId');
+    String? orderId;
+    Map<String, String>? paymentResult;
+    try {
+      final orderResponse =
+          await _paymentRepository.createMaintenanceOrder(competitionId);
+      if (!orderResponse.success || orderResponse.data == null) {
+        _notifyError(orderResponse.message ?? 'Failed to create payment order');
+        return false;
+      }
+      final order = orderResponse.data!;
+      orderId =
+          order['orderId']?.toString() ?? order['order_id']?.toString() ?? '';
+      final key = order['key']?.toString() ?? '';
+      final amount = order['amount'] is int
+          ? order['amount'] as int
+          : int.tryParse(order['amount']?.toString() ?? '') ?? 0;
+      final mockMode = order['mockMode'] == true;
+      if (orderId.isEmpty || amount <= 0) {
+        _notifyError('Invalid payment order details');
+        return false;
+      }
+      if (!mockMode && key.isEmpty) {
+        _notifyError('Payment gateway is not configured. Contact support.');
+        return false;
+      }
+
+      try {
+        paymentResult = await _razorpayCheckout.openCheckout(
+          keyId: key,
+          orderId: orderId,
+          amountPaise: amount,
+          description: description,
+          mockMode: mockMode,
+        );
+      } catch (e) {
+        final message = e.toString().replaceFirst('Exception: ', '');
+        final cancelled = message.toLowerCase().contains('cancelled');
+        await _paymentRepository.markPaymentFailed(
+          orderId: orderId,
+          reason: cancelled ? 'cancelled' : message,
+        );
+        return false;
+      }
+
+      final verifyResponse = await _paymentRepository.verifyMaintenancePayment(
+        competitionId: competitionId,
+        orderId: paymentResult['razorpay_order_id'] ?? orderId,
+        paymentId: paymentResult['razorpay_payment_id'] ?? '',
+        signature: paymentResult['razorpay_signature'] ?? '',
+      );
+      if (verifyResponse.success) return true;
+      // Confirmation failed (e.g. network): the money may still be captured.
+      return await _reconcileCompetitionOrder(orderId);
+    } catch (e) {
+      if (paymentResult != null && orderId != null && orderId.isNotEmpty) {
+        return await _reconcileCompetitionOrder(orderId);
+      }
+      return false;
+    } finally {
+      isProcessingCompetitionPayment.value = false;
+      competitionPaymentsInProgress.remove('$competitionId');
+      _razorpayCheckout.dispose();
+    }
+  }
+
+  Future<bool> _reconcileCompetitionOrder(String orderId) async {
+    try {
+      final response = await _paymentRepository.reconcileOrder(orderId);
+      return response.success && response.data?['captured'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// "Pay now" for a saved competition whose maintenance fee is still pending.
+  Future<bool> payPendingCompetition(CompetitionModel competition) async {
+    final id = int.tryParse(competition.id ?? '');
+    if (id == null) return false;
+    final paid = await _payForSavedCompetition(
+      competitionId: id,
+      description: competition.competitionName,
+    );
+    await loadCompetitions();
+    if (paid) {
+      _notifySuccess('Payment completed. Registration is now open.');
+    } else {
+      _notifyError(
+        'Payment is not completed. The competition stays saved. Try again, '
+        'or contact the admin with your payment proof.',
+      );
+    }
+    return paid;
   }
 
   Future<String?> _completeOnDemandPaymentBeforeCreate({
@@ -2907,116 +2965,81 @@ class CompetitionController extends GetxController {
         (c) => c.isOnlineMode && c.isVideoSubmission,
       );
 
-  bool get hasValidGoogleDriveFolderUrl {
-    final raw = googleDriveFolderUrlController.text.trim();
-    if (raw.isEmpty) return false;
-    final folders = RegExp(r'/folders/([a-zA-Z0-9_-]+)').firstMatch(raw);
-    if (folders != null) return true;
-    final query = RegExp(r'[?&]id=([a-zA-Z0-9_-]+)').firstMatch(raw);
-    if (query != null) return true;
-    return RegExp(r'^[a-zA-Z0-9_-]{10,}$').hasMatch(raw);
-  }
-
-  void onGoogleDriveCredentialsChanged(String _) {
-    // A completed sign-in belongs to the client ID/secret it was made with.
-    _stopGoogleDriveConnect();
-    googleDriveOauthConnectionId.value = '';
-    googleDriveCredentialsRevision.value++;
-    _clearGoogleDriveConnectionResult();
-  }
-
-  /// Redirect URI to add under "Authorized redirect URIs" on the OAuth client.
-  String get googleDriveOauthRedirectUri {
-    final override = googleDriveOauthRedirectUriOverride.value.trim();
-    if (override.isNotEmpty) return override;
-    var base = BaseUrl.baseUrl.trim();
-    while (base.endsWith('/')) {
-      base = base.substring(0, base.length - 1);
-    }
-    return '$base${googleDriveOauthCallbackPath.value}';
-  }
-
-  /// True when a refresh token is available: a new sign-in, or the saved one
-  /// (only valid while the client ID is unchanged).
-  bool get hasGoogleDriveAuthorization =>
-      googleDriveOauthConnectionId.value.isNotEmpty ||
-      (googleDriveOauthRefreshTokenSaved.value &&
-          googleDriveOauthClientIdController.text.trim() ==
-              _googleDriveSavedClientId);
-
   int? get _editingCompetitionId => isEditMode.value
       ? int.tryParse(competitionToEdit.value?.id ?? '')
       : null;
 
-  /// "Connect Google Drive": opens Google sign-in in a new tab and waits for
-  /// the backend callback to store the refresh token.
-  Future<void> connectGoogleDrive() async {
-    if (isConnectingGoogleDrive.value) return;
-    final clientId = googleDriveOauthClientIdController.text.trim();
-    final secret = googleDriveOauthClientSecretController.text.trim();
-    final editingId = _editingCompetitionId;
-    String? missing;
-    if (clientId.isEmpty) {
-      missing = 'Enter the Google OAuth client ID first.';
-    } else if (secret.isEmpty &&
-        !(editingId != null &&
-            googleDriveOauthClientSecretSaved.value &&
-            clientId == _googleDriveSavedClientId)) {
-      missing = 'Enter the Google OAuth client secret first.';
-    }
-    if (missing != null) {
-      googleDriveConnectionOk.value = false;
-      googleDriveConnectionMessage.value = missing;
-      return;
-    }
+  /// Competition whose Drive the section manages (null while creating).
+  int? get googleDriveCompetitionId => _editingCompetitionId;
 
-    _clearGoogleDriveConnectionResult();
-    googleDriveOauthConnectionId.value = '';
-    isConnectingGoogleDrive.value = true;
+  /// Active Drive of the saved competition (null when none).
+  GoogleDriveAssignmentInfo? get googleDriveAssignment =>
+      googleDriveStatus.value?.assignment;
+
+  bool get hasLegacyGoogleDrive =>
+      googleDriveStatus.value?.scenario == GoogleDriveScenario.legacy;
+
+  /// True when participant uploads can use Google Drive after saving.
+  bool get hasGoogleDriveForUploads {
+    if (_editingCompetitionId == null) {
+      return pendingGoogleDriveConnection.value != null;
+    }
+    final assignment = googleDriveAssignment;
+    if (assignment != null) return !assignment.needsReconnect;
+    return hasLegacyGoogleDrive;
+  }
+
+  /// Loads the Drive state for the form from the backend.
+  Future<void> loadGoogleDriveStatus() async {
+    final request = ++_googleDriveStatusRequest;
+    isLoadingGoogleDriveStatus.value = true;
+    googleDriveStatusError.value = '';
     try {
-      final response = await _repository.startGoogleDriveOAuth(
-        competitionId: editingId,
-        folderUrl: googleDriveFolderUrlController.text.trim(),
-        clientId: clientId,
-        clientSecret: secret,
-        apiBaseUrl: BaseUrl.baseUrl,
+      final response = await _driveRepository.status(
+        competitionId: _editingCompetitionId,
       );
-      final data = response.data;
-      final url = data?['authorizationUrl']?.toString() ?? '';
-      final connectionId = data?['connectionId']?.toString() ?? '';
-      if (!response.success || url.isEmpty || connectionId.isEmpty) {
-        _failGoogleDriveConnect(
-          (response.message ?? '').trim().isNotEmpty
-              ? response.message!.trim()
-              : 'Could not start Google sign-in. Try again.',
-        );
-        return;
+      if (request != _googleDriveStatusRequest) return;
+      if (response.success && response.data != null) {
+        googleDriveStatus.value = response.data;
+      } else {
+        googleDriveStatusError.value = (response.message ?? '').trim().isNotEmpty
+            ? response.message!.trim()
+            : 'Google Drive status could not be loaded.';
       }
-      final redirectUri = data?['redirectUri']?.toString().trim() ?? '';
-      if (redirectUri.isNotEmpty &&
-          googleDriveOauthRedirectUriOverride.value.isEmpty &&
-          redirectUri != googleDriveOauthRedirectUri) {
-        googleDriveOauthRedirectUriOverride.value = redirectUri;
-      }
-      final seconds = int.tryParse('${data?['expiresInSeconds']}') ?? 900;
-      _googleDrivePendingConnectionId = connectionId;
-      googleDriveSignInUrl.value = url;
-      _googleDrivePollDeadline =
-          DateTime.now().add(Duration(seconds: seconds.clamp(60, 900)));
-      await openGoogleDriveSignIn();
-      _googleDrivePollTimer?.cancel();
-      _googleDrivePollTimer = Timer.periodic(
-        const Duration(seconds: 2),
-        (_) => _pollGoogleDriveConnect(),
-      );
     } catch (_) {
-      _failGoogleDriveConnect('Could not start Google sign-in. Try again.');
+      if (request == _googleDriveStatusRequest) {
+        googleDriveStatusError.value = 'Google Drive status could not be loaded.';
+      }
+    } finally {
+      if (request == _googleDriveStatusRequest) {
+        isLoadingGoogleDriveStatus.value = false;
+      }
     }
   }
 
-  /// Opens (or re-opens, if a pop-up blocker stopped it) the Google sign-in.
-  Future<void> openGoogleDriveSignIn() async {
-    final url = googleDriveSignInUrl.value;
+  /// Applies what the Connect dialog completed (no page reload needed).
+  Future<void> applyGoogleDriveFlowResult(DriveFlowResult? result) async {
+    if (result == null) {
+      // Closed without connecting; accounts may still have been managed.
+      await loadGoogleDriveStatus();
+      return;
+    }
+    googleDriveConnectionOk.value = true;
+    if (result.pendingUntilSave) {
+      pendingGoogleDriveConnection.value = result.connection;
+      googleDriveConnectionMessage.value =
+          'Google Drive ready. Save the competition to create its folder.';
+    } else {
+      googleDriveConnectionMessage.value =
+          'Google Drive connected for this competition.';
+    }
+    await loadGoogleDriveStatus();
+  }
+
+  /// Opens the competition's folder in Google Drive.
+  Future<void> openGoogleDriveFolder() async {
+    final status = googleDriveStatus.value;
+    final url = status?.assignment?.folderUrl ?? status?.legacyFolderUrl ?? '';
     if (url.isEmpty) return;
     try {
       await launchUrl(
@@ -3024,216 +3047,64 @@ class CompetitionController extends GetxController {
         mode: LaunchMode.externalApplication,
         webOnlyWindowName: '_blank',
       );
-    } catch (_) {
-      // The "Open Google sign-in" link stays visible while waiting.
-    }
+    } catch (_) {}
   }
 
-  void cancelGoogleDriveConnect() {
-    _stopGoogleDriveConnect();
-    _clearGoogleDriveConnectionResult();
-  }
-
-  Future<void> _pollGoogleDriveConnect() async {
-    if (_googleDrivePollInFlight || !isConnectingGoogleDrive.value) return;
-    final connectionId = _googleDrivePendingConnectionId;
-    if (connectionId.isEmpty) return;
-    final deadline = _googleDrivePollDeadline;
-    if (deadline != null && DateTime.now().isAfter(deadline)) {
-      _failGoogleDriveConnect(
-        'Google sign-in timed out. Click Connect Google Drive again.',
-      );
+  /// "Disconnect": stops Drive uploads for this competition. Videos already
+  /// uploaded stay in Google Drive and remain playable.
+  Future<void> disconnectGoogleDrive() async {
+    final competitionId = _editingCompetitionId;
+    if (competitionId == null) {
+      pendingGoogleDriveConnection.value = null;
+      googleDriveConnectionOk.value = null;
+      googleDriveConnectionMessage.value = '';
       return;
     }
-    _googleDrivePollInFlight = true;
+    if (isDisconnectingGoogleDrive.value) return;
+    isDisconnectingGoogleDrive.value = true;
     try {
-      final response = await _repository.getGoogleDriveOAuthStatus(connectionId);
-      if (!isConnectingGoogleDrive.value ||
-          connectionId != _googleDrivePendingConnectionId) {
-        return;
-      }
-      if (!response.success || response.data == null) {
-        // Transient network error: keep waiting until the deadline.
-        if ((response.statusCode ?? 0) == 400) {
-          _failGoogleDriveConnect(
-            (response.message ?? '').trim().isNotEmpty
-                ? response.message!.trim()
-                : 'Google sign-in failed. Click Connect Google Drive again.',
-          );
-        }
-        return;
-      }
-      final data = response.data!;
-      final status = data['status']?.toString() ?? '';
-      if (status == 'CONNECTED') {
-        final email = data['accountEmail']?.toString().trim() ?? '';
-        _stopGoogleDriveConnect();
-        googleDriveOauthConnectionId.value = connectionId;
-        googleDriveAccountEmail.value = email;
+      final response = await _driveRepository.unassign(competitionId: competitionId);
+      if (response.success) {
+        if (response.data != null) googleDriveStatus.value = response.data;
         googleDriveConnectionOk.value = true;
         googleDriveConnectionMessage.value =
-            'Connected${email.isNotEmpty ? ' as $email' : ''}. Save the competition to keep this connection.';
-        googleDriveCredentialsRevision.value++;
-      } else if (status == 'FAILED' || status == 'USED') {
-        _failGoogleDriveConnect(
-          (data['message']?.toString() ?? '').trim().isNotEmpty
-              ? data['message'].toString().trim()
-              : 'Google sign-in failed. Click Connect Google Drive again.',
-        );
+            'Google Drive disconnected from this competition. Uploaded videos stay in Google Drive.';
+      } else {
+        googleDriveConnectionOk.value = false;
+        googleDriveConnectionMessage.value =
+            friendlyDriveError(response.errorCode, response.message);
       }
-    } catch (_) {
-      // Keep polling until the deadline.
     } finally {
-      _googleDrivePollInFlight = false;
+      isDisconnectingGoogleDrive.value = false;
     }
   }
 
-  void _failGoogleDriveConnect(String message) {
-    _stopGoogleDriveConnect();
-    googleDriveConnectionOk.value = false;
-    googleDriveConnectionMessage.value = message;
-  }
-
-  void _stopGoogleDriveConnect() {
-    _googleDrivePollTimer?.cancel();
-    _googleDrivePollTimer = null;
-    _googleDrivePollDeadline = null;
-    _googleDrivePendingConnectionId = '';
-    googleDriveSignInUrl.value = '';
-    isConnectingGoogleDrive.value = false;
-  }
-
-  void _clearGoogleDriveConnectionResult() {
+  void _resetGoogleDriveState() {
+    _googleDriveStatusRequest++;
+    googleDriveStatus.value = null;
+    isLoadingGoogleDriveStatus.value = false;
+    googleDriveStatusError.value = '';
+    pendingGoogleDriveConnection.value = null;
     googleDriveConnectionOk.value = null;
     googleDriveConnectionMessage.value = '';
   }
 
-  /// Checks the entered (or saved) OAuth credentials and the folder with
-  /// Google without saving the competition.
-  Future<void> testGoogleDriveConnection() async {
-    if (isTestingGoogleDriveConnection.value) return;
-    final folderUrl = googleDriveFolderUrlController.text.trim();
-    final clientId = googleDriveOauthClientIdController.text.trim();
-    final secret = googleDriveOauthClientSecretController.text.trim();
-    final connectionId = googleDriveOauthConnectionId.value;
-    final editingId = _editingCompetitionId;
-
-    String? missing;
-    if (clientId.isEmpty) {
-      missing = 'Enter the Google OAuth client ID.';
-    } else if (connectionId.isEmpty &&
-        secret.isEmpty &&
-        !(editingId != null && googleDriveOauthClientSecretSaved.value)) {
-      missing = 'Enter the Google OAuth client secret.';
-    } else if (connectionId.isEmpty &&
-        !(editingId != null && hasGoogleDriveAuthorization)) {
-      missing = 'Click Connect Google Drive and sign in with Google first.';
-    }
-    if (missing != null) {
-      googleDriveConnectionOk.value = false;
-      googleDriveConnectionMessage.value = missing;
-      return;
-    }
-
-    isTestingGoogleDriveConnection.value = true;
-    _clearGoogleDriveConnectionResult();
-    try {
-      final response = await _repository.testGoogleDriveConnection(
-        competitionId: editingId,
-        folderUrl: folderUrl,
-        clientId: clientId,
-        clientSecret: secret,
-        connectionId: connectionId,
-      );
-      if (response.success && response.data != null) {
-        final data = response.data!;
-        final email = data['accountEmail']?.toString().trim() ?? '';
-        final folderName = data['folderName']?.toString().trim() ?? '';
-        final account = email.isNotEmpty ? email : 'the Google account';
-        googleDriveConnectionOk.value = true;
-        googleDriveConnectionMessage.value = data['folderChecked'] == true
-            ? 'Connected as $account. Folder "$folderName" is writable.'
-            : 'Connected as $account. Add the folder URL to check folder access too.';
-      } else {
-        googleDriveConnectionOk.value = false;
-        googleDriveConnectionMessage.value =
-            (response.message ?? '').trim().isNotEmpty
-                ? response.message!.trim()
-                : 'Could not connect to Google Drive. Try again.';
-      }
-    } catch (_) {
-      googleDriveConnectionOk.value = false;
-      googleDriveConnectionMessage.value =
-          'Could not connect to Google Drive. Try again.';
-    } finally {
-      isTestingGoogleDriveConnection.value = false;
-    }
-  }
-
-  bool get _hasAnyGoogleDriveCredentialInput =>
-      googleDriveOauthClientIdController.text.trim().isNotEmpty ||
-      googleDriveOauthClientSecretController.text.trim().isNotEmpty ||
-      googleDriveOauthConnectionId.value.isNotEmpty;
-
-  /// True when client ID, secret and a Google sign-in are all present.
-  bool get hasCompleteGoogleDriveCredentials =>
-      googleDriveOauthClientIdController.text.trim().isNotEmpty &&
-      (googleDriveOauthConnectionId.value.isNotEmpty ||
-          ((googleDriveOauthClientSecretController.text.trim().isNotEmpty ||
-                  googleDriveOauthClientSecretSaved.value) &&
-              hasGoogleDriveAuthorization));
-
-  /// Credentials are optional, but once a value is entered the organizer must
-  /// also connect Google Drive (a saved connection counts).
-  String? validateGoogleDriveCredentialsForSubmit() {
-    if (!_hasAnyGoogleDriveCredentialInput) return null;
-    if (googleDriveOauthClientIdController.text.trim().isEmpty) {
-      return 'Enter the Google OAuth client ID.';
-    }
-    if (googleDriveOauthConnectionId.value.isNotEmpty) return null;
-    if (googleDriveOauthClientSecretController.text.trim().isEmpty &&
-        !googleDriveOauthClientSecretSaved.value) {
-      return 'Enter the Google OAuth client secret.';
-    }
-    if (isConnectingGoogleDrive.value) {
-      return 'Finish the Google sign-in in the other tab first.';
-    }
-    if (!hasGoogleDriveAuthorization) {
-      return googleDriveOauthRefreshTokenSaved.value
-          ? 'The client ID changed. Click Connect Google Drive to sign in again.'
-          : 'Click Connect Google Drive and sign in with Google.';
-    }
-    return null;
-  }
-
-  /// Folder + credentials check used before submitting the form.
+  /// Drive check used before submitting the form.
   String? validateGoogleDriveFolderForSubmit() {
-    return validateGoogleDriveFolderFieldForSubmit() ??
-        validateGoogleDriveCredentialsForSubmit();
+    return validateGoogleDriveFolderFieldForSubmit();
   }
 
+  /// Online Video categories need a connected Google Drive.
   String? validateGoogleDriveFolderFieldForSubmit() {
     if (!requiresGoogleDriveFolder) return null;
-    final raw = googleDriveFolderUrlController.text.trim();
-    if (raw.isEmpty) {
-      return 'Google Drive folder URL is required for online Video categories';
+    if (!hasGoogleDriveForUploads) {
+      final assignment = googleDriveAssignment;
+      if (assignment != null && assignment.needsReconnect) {
+        return 'Reconnect Google Drive so participants can upload their videos.';
+      }
+      return 'Connect Google Drive so participants can upload their videos.';
     }
-    if (!hasValidGoogleDriveFolderUrl) {
-      return 'Invalid Google Drive folder URL. Paste a folder link or folder ID.';
-    }
-    // Server credentials are required for participant uploads, but must not
-    // block saving the competition folder mapping itself.
     return null;
-  }
-
-  /// Non-blocking hint when Video is used but the backend has no service account JSON.
-  String? get googleDriveServerSetupWarning {
-    googleDriveCredentialsRevision.value; // rebuild on credential edits
-    if (!requiresGoogleDriveFolder) return null;
-    if (hasCompleteGoogleDriveCredentials) return null;
-    if (googleDriveServerConfigured.value) return null;
-    return 'Participants cannot upload MP4 files until the Google OAuth '
-        'client ID, client secret and refresh token are added below.';
   }
 
   // Toggle stage selection (by name for UI, stores ID internally)
@@ -3760,24 +3631,12 @@ class CompetitionController extends GetxController {
 
       await loadOnDemandContext();
 
-      String? maintenancePaymentOrderId;
-      if (requiresPrepaidCompetitionPayment) {
-        isLoading.value = false;
-        isProcessingCompetitionPayment.value = true;
-        try {
-          maintenancePaymentOrderId =
-              await _completeOnDemandPaymentBeforeCreate(
-                description: competitionNameController.text.trim(),
-              );
-          if (maintenancePaymentOrderId == null) {
-            return false;
-          }
-        } finally {
-          isProcessingCompetitionPayment.value = false;
-          _razorpayCheckout.dispose();
-        }
-        isLoading.value = true;
-      }
+      // Save-first (On Demand): the competition is stored with payment PENDING
+      // and registration closed, then the organizer pays. A network drop or
+      // refresh during payment no longer loses the competition; the payment is
+      // applied by checkout confirm, webhook, reconcile job, or an admin.
+      final payAfterSave = requiresPrepaidCompetitionPayment;
+      final paymentDescription = competitionNameController.text.trim();
 
       final configs = categoryConfigsForSubmit;
       if (configs.isNotEmpty) {
@@ -3818,12 +3677,8 @@ class CompetitionController extends GetxController {
         championshipStyle: championshipStyle.value?.apiValue ??
             ChampionshipStyle.separateCategory.apiValue,
         competitionMode: competitionMode.value,
-        googleDriveFolderUrl: googleDriveFolderUrlController.text.trim(),
-        googleDriveOauthClientId:
-            googleDriveOauthClientIdController.text.trim(),
-        googleDriveOauthClientSecret:
-            googleDriveOauthClientSecretController.text.trim(),
-        googleDriveOauthConnectionId: googleDriveOauthConnectionId.value,
+        // Drive chosen in "Connect Google Drive" (folder created on save).
+        googleDriveConnectionId: pendingGoogleDriveConnection.value?.id,
         categoryConfigs: configs.isNotEmpty ? configs : null,
         bestSchoolAwardMinParticipants: _parsedBestSchoolAwardMinParticipants(),
         grades: buildGradesForSubmit(),
@@ -3831,7 +3686,6 @@ class CompetitionController extends GetxController {
 
       final response = await _repository.createCompetition(
         competition: competition,
-        maintenancePaymentOrderId: maintenancePaymentOrderId,
         brochureFile: brochureFile.value,
         brochureFileLocal: brochureFileLocal.value,
         brochureBytes: brochureBytes.value,
@@ -3843,17 +3697,35 @@ class CompetitionController extends GetxController {
       if (response.success && response.data != null) {
         final created = response.data!.competition;
         lastSavedCompetitionForQr.value = created;
+        var paid = true;
+        final createdId = int.tryParse(created.id ?? '');
+        if (payAfterSave && createdId != null) {
+          isLoading.value = false;
+          paid = await _payForSavedCompetition(
+            competitionId: createdId,
+            description: paymentDescription,
+          );
+          isLoading.value = true;
+        }
         await loadCompetitions(resetPage: true);
         if (Get.isRegistered<FirstCompetitionGateService>()) {
           await Get.find<FirstCompetitionGateService>().clear();
         }
         AppRouter.refresh();
         clearForm();
-        _notifySuccess(
-          requiresPrepaidCompetitionPayment
-              ? 'Payment completed and competition created successfully'
-              : 'Competition created successfully',
-        );
+        if (payAfterSave && !paid) {
+          _notifyError(
+            'Competition saved, but the payment is not completed. '
+            'Registration opens after payment. Use "Pay now" on the '
+            'competition, or contact the admin with your payment proof.',
+          );
+        } else {
+          _notifySuccess(
+            payAfterSave
+                ? 'Payment completed and competition created successfully'
+                : 'Competition created successfully',
+          );
+        }
         if (!_isFirstCompetitionGateActive()) {
           toggleViewMode(true);
         }
@@ -4049,12 +3921,7 @@ class CompetitionController extends GetxController {
         championshipStyle: championshipStyle.value?.apiValue ??
             ChampionshipStyle.separateCategory.apiValue,
         competitionMode: competitionMode.value,
-        googleDriveFolderUrl: googleDriveFolderUrlController.text.trim(),
-        googleDriveOauthClientId:
-            googleDriveOauthClientIdController.text.trim(),
-        googleDriveOauthClientSecret:
-            googleDriveOauthClientSecretController.text.trim(),
-        googleDriveOauthConnectionId: googleDriveOauthConnectionId.value,
+        // Existing competitions connect Drive immediately (Connect dialog).
         categoryConfigs: configs.isNotEmpty ? configs : null,
         bestSchoolAwardMinParticipants: _parsedBestSchoolAwardMinParticipants(),
         grades: buildGradesForSubmit(),
@@ -4329,32 +4196,9 @@ class CompetitionController extends GetxController {
         (competition.competitionMode ?? 'OFFLINE').toUpperCase() == 'ONLINE'
             ? 'ONLINE'
             : 'OFFLINE';
-    googleDriveFolderUrlController.text =
-        competition.googleDriveFolderUrl?.trim() ?? '';
-    _draftGoogleDriveFolderUrl = googleDriveFolderUrlController.text;
-    if ((competition.googleDriveServiceAccountEmail ?? '').trim().isNotEmpty) {
-      googleDriveServiceAccountEmail.value =
-          competition.googleDriveServiceAccountEmail!.trim();
-    }
-    googleDriveServerConfigured.value = competition.googleDriveConfigured;
-    googleDriveOauthClientIdController.text =
-        competition.googleDriveOauthClientId?.trim() ?? '';
-    googleDriveOauthClientSecretController.clear();
-    _stopGoogleDriveConnect();
-    googleDriveOauthConnectionId.value = '';
-    final storedOnThisCompetition = competitionToEdit.value != null;
-    _googleDriveSavedClientId = storedOnThisCompetition
-        ? competition.googleDriveOauthClientId?.trim() ?? ''
-        : '';
-    googleDriveOauthClientSecretSaved.value =
-        storedOnThisCompetition && competition.googleDriveOauthClientSecretSet;
-    googleDriveOauthRefreshTokenSaved.value =
-        storedOnThisCompetition && competition.googleDriveOauthRefreshTokenSet;
-    googleDriveAccountEmail.value = storedOnThisCompetition
-        ? competition.googleDriveAccountEmail?.trim() ?? ''
-        : '';
-    googleDriveCredentialsRevision.value++;
-    _clearGoogleDriveConnectionResult();
+    // Copying a competition does not copy its Drive; editing loads it.
+    _resetGoogleDriveState();
+    loadGoogleDriveStatus();
     participantsPerStage.value = competition.participantsPerStage ?? 0;
     minimumMarks.value = competition.minimumMarks ?? 0;
     maximumMarks.value = competition.maximumMarks ?? 0;
@@ -4990,19 +4834,6 @@ class CompetitionController extends GetxController {
     addressText.value = value;
   }
 
-  void captureGoogleDriveFolderUrlDraft(String value) {
-    if (_shouldIgnoreDraftCapture(value)) {
-      if (value.isEmpty && _draftGoogleDriveFolderUrl.isNotEmpty) {
-        _setControllerText(
-          googleDriveFolderUrlController,
-          _draftGoogleDriveFolderUrl,
-        );
-      }
-      return;
-    }
-    _draftGoogleDriveFolderUrl = value;
-  }
-
   void captureBestSchoolAwardMinParticipantsDraft(String value) {
     if (_shouldIgnoreDraftCapture(value)) {
       if (value.isEmpty && _draftBestSchoolAwardMinParticipants.isNotEmpty) {
@@ -5023,12 +4854,10 @@ class CompetitionController extends GetxController {
     final name = competitionNameController.text;
     final description = descriptionController.text;
     final address = addressController.text;
-    final drive = googleDriveFolderUrlController.text;
     final award = bestSchoolAwardMinParticipantsController.text;
     if (name.isNotEmpty) _draftCompetitionName = name;
     if (description.isNotEmpty) _draftDescription = description;
     if (address.isNotEmpty) _draftAddress = address;
-    if (drive.isNotEmpty) _draftGoogleDriveFolderUrl = drive;
     if (award.isNotEmpty) _draftBestSchoolAwardMinParticipants = award;
     // Block dispose-time onChanged('') from erasing the drafts above.
     _draftCaptureSuspended = true;
@@ -5038,7 +4867,6 @@ class CompetitionController extends GetxController {
     _draftCompetitionName = '';
     _draftDescription = '';
     _draftAddress = '';
-    _draftGoogleDriveFolderUrl = '';
     _draftBestSchoolAwardMinParticipants = '';
   }
 
@@ -5069,10 +4897,6 @@ class CompetitionController extends GetxController {
       _setControllerText(competitionNameController, _draftCompetitionName);
       _setControllerText(descriptionController, _draftDescription);
       _setControllerText(addressController, _draftAddress);
-      _setControllerText(
-        googleDriveFolderUrlController,
-        _draftGoogleDriveFolderUrl,
-      );
       _setControllerText(
         bestSchoolAwardMinParticipantsController,
         _draftBestSchoolAwardMinParticipants,
@@ -5128,18 +4952,7 @@ class CompetitionController extends GetxController {
     spotRegistration.value = false;
     championshipStyle.value = ChampionshipStyle.separateCategory;
     competitionMode.value = 'OFFLINE';
-    googleDriveFolderUrlController.clear();
-    googleDriveOauthClientIdController.clear();
-    googleDriveOauthClientSecretController.clear();
-    _stopGoogleDriveConnect();
-    googleDriveOauthConnectionId.value = '';
-    _googleDriveSavedClientId = '';
-    googleDriveOauthClientSecretSaved.value = false;
-    googleDriveOauthRefreshTokenSaved.value = false;
-    googleDriveAccountEmail.value = '';
-    googleDriveCredentialsRevision.value++;
-    _clearGoogleDriveConnectionResult();
-    isTestingGoogleDriveConnection.value = false;
+    _resetGoogleDriveState();
     categoryConfigDrafts.clear();
     participantsPerStage.value = 0;
     minimumMarks.value = 0;

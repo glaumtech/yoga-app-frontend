@@ -14,6 +14,7 @@ import '../../controllers/reports_feedback_tab_controller.dart';
 import '../../controllers/reports_controller.dart';
 import '../../controllers/reports_financial_tab_controller.dart';
 import '../../controllers/reports_organization_tab_controller.dart';
+import '../../controllers/reports_pending_payments_tab_controller.dart';
 import '../../controllers/reports_participants_tab_controller.dart';
 import '../../controllers/reports_registered_participants_tab_controller.dart';
 import '../../controllers/reports_users_tab_controller.dart';
@@ -28,6 +29,7 @@ import 'reports_financial_tab.dart';
 import 'reports_amount_request_tab.dart';
 import 'reports_feedback_tab.dart';
 import 'reports_organization_tab.dart';
+import 'reports_pending_payments_tab.dart';
 import 'reports_registered_participants_popup.dart';
 import 'reports_institutions_details_popup.dart';
 import 'reports_masters_details_popup.dart';
@@ -106,6 +108,18 @@ class _ReportsScreenState extends State<ReportsScreen>
         await controller.loadOrganizations();
         if (Get.isRegistered<ReportsOrganizationTabController>()) {
           await Get.find<ReportsOrganizationTabController>().load();
+        }
+        return;
+      }
+      if (tabId == 'pending_payments') {
+        if (_isApplicationAdmin) {
+          await controller.loadCompetitionsForOrganization(
+            controller.selectedOrganizationId.value,
+            preserveEmptySelection: true,
+          );
+        }
+        if (Get.isRegistered<ReportsPendingPaymentsTabController>()) {
+          await Get.find<ReportsPendingPaymentsTabController>().load();
         }
         return;
       }
@@ -189,7 +203,8 @@ class _ReportsScreenState extends State<ReportsScreen>
       if (_activeReportTabId == nextId) return;
       if ((nextId == 'organization' ||
               nextId == 'feedback' ||
-              nextId == 'financial') &&
+              nextId == 'financial' ||
+              nextId == 'pending_payments') &&
           _isApplicationAdmin &&
           controller.organizations.isEmpty) {
         controller.loadOrganizations();
@@ -327,6 +342,13 @@ class _ReportsScreenState extends State<ReportsScreen>
         label: 'Organization report',
         child: const ReportsOrganizationTab(),
       ),
+      _ReportTabItem(
+        id: 'pending_payments',
+        label: 'Pending payments',
+        child: ReportsPendingPaymentsTab(
+          filterBySelectedOrganization: _isApplicationAdmin,
+        ),
+      ),
     ];
   }
 
@@ -355,6 +377,9 @@ class _ReportsScreenState extends State<ReportsScreen>
       if (tab.id == 'organization') {
         return isApplicationAdmin;
       }
+      if (tab.id == 'pending_payments') {
+        return isApplicationAdmin || _canManageOrganizerAmountRequests;
+      }
       // Application Admin: organization, financial, and feedback tabs.
       if (isApplicationAdmin) {
         return tab.id == 'financial' ||
@@ -366,7 +391,7 @@ class _ReportsScreenState extends State<ReportsScreen>
       return permissionStore.has(key);
     }).toList();
     if (isApplicationAdmin) {
-      const order = ['organization', 'financial', 'feedback'];
+      const order = ['organization', 'financial', 'feedback', 'pending_payments'];
       tabs.sort((a, b) {
         final ai = order.indexOf(a.id);
         final bi = order.indexOf(b.id);
@@ -647,6 +672,14 @@ class _ReportsScreenState extends State<ReportsScreen>
     if (activeId == 'financial' && _isApplicationAdmin) {
       return _buildFinancialAdminScope(isMobile);
     }
+    if (activeId == 'pending_payments' && _isApplicationAdmin) {
+      // Same Organization + Competition dropdowns as the financial report;
+      // "All competitions" stays selectable for the whole organization.
+      return _buildFinancialAdminScope(
+        isMobile,
+        preserveEmptyCompetition: true,
+      );
+    }
     return _buildCompetitionSelector(isMobile);
   }
 
@@ -900,7 +933,10 @@ class _ReportsScreenState extends State<ReportsScreen>
     );
   }
 
-  Widget _buildFinancialAdminScope(bool isMobile) {
+  Widget _buildFinancialAdminScope(
+    bool isMobile, {
+    bool preserveEmptyCompetition = false,
+  }) {
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -926,7 +962,10 @@ class _ReportsScreenState extends State<ReportsScreen>
             final orgId = selectedOrgId;
             SchedulerBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
-              controller.loadCompetitionsForOrganization(orgId);
+              controller.loadCompetitionsForOrganization(
+                orgId,
+                preserveEmptySelection: preserveEmptyCompetition,
+              );
             });
           }
 

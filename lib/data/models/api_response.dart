@@ -4,11 +4,15 @@ class ApiResponse<T> {
   final T? data;
   final int? statusCode;
 
+  /// Stable machine-readable error code sent by some APIs (e.g. Google Drive).
+  final String? errorCode;
+
   ApiResponse({
     required this.success,
     this.message,
     this.data,
     this.statusCode,
+    this.errorCode,
   });
 
   factory ApiResponse.fromJson(

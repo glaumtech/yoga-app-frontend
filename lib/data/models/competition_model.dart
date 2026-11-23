@@ -50,38 +50,28 @@ class CompetitionModel {
   final String? championshipStyle;
   /// ONLINE or OFFLINE
   final String? competitionMode;
-  /// Organizer Google Drive folder link for participant video uploads.
+  /// Competition folder in Google Drive where participant videos are stored.
   final String? googleDriveFolderUrl;
   final String? googleDriveFolderId;
+  final String? googleDriveFolderName;
   final String? googleDriveServiceAccountEmail;
   final bool googleDriveConfigured;
 
-  /// Google OAuth client ID used for this competition's Drive uploads.
-  final String? googleDriveOauthClientId;
+  /// Organizer Google Drive connection used by this competition. On create it
+  /// is the Drive chosen in "Connect Google Drive" (folder created on save).
+  final int? googleDriveConnectionId;
 
-  /// Write-only: sent on save when the organizer types a new value, never
-  /// returned by the API.
-  final String? googleDriveOauthClientSecret;
+  /// ACTIVE, REAUTH_REQUIRED, DISCONNECTED, LEGACY or null.
+  final String? googleDriveConnectionStatus;
 
-  /// Write-only: sent on save when the organizer types a new value, never
-  /// returned by the API.
-  final String? googleDriveOauthRefreshToken;
-
-  /// Write-only: completed "Connect Google Drive" sign-in to save on submit.
-  final String? googleDriveOauthConnectionId;
-
-  /// True when the server already stores a client secret for this competition.
-  final bool googleDriveOauthClientSecretSet;
-
-  /// True when the server already stores a refresh token for this competition.
-  final bool googleDriveOauthRefreshTokenSet;
-
-  /// Google account verified for these credentials.
+  /// Google account the competition's videos are stored with.
   final String? googleDriveAccountEmail;
   final List<CompetitionCategoryConfigModel>? categoryConfigs;
   final List<CompetitionGradeModel>? grades;
   final bool maintenancePaidAsanas;
   final bool maintenancePaidChallenge;
+  /// On Demand maintenance fee: NOT_REQUIRED, PENDING (saved, not paid) or PAID.
+  final String? maintenanceFeeStatus;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final String? createdBy;
@@ -124,19 +114,17 @@ class CompetitionModel {
     this.competitionMode,
     this.googleDriveFolderUrl,
     this.googleDriveFolderId,
+    this.googleDriveFolderName,
     this.googleDriveServiceAccountEmail,
     this.googleDriveConfigured = false,
-    this.googleDriveOauthClientId,
-    this.googleDriveOauthClientSecret,
-    this.googleDriveOauthRefreshToken,
-    this.googleDriveOauthConnectionId,
-    this.googleDriveOauthClientSecretSet = false,
-    this.googleDriveOauthRefreshTokenSet = false,
+    this.googleDriveConnectionId,
+    this.googleDriveConnectionStatus,
     this.googleDriveAccountEmail,
     this.categoryConfigs,
     this.grades,
     this.maintenancePaidAsanas = false,
     this.maintenancePaidChallenge = false,
+    this.maintenanceFeeStatus,
     this.createdAt,
     this.updatedAt,
     this.createdBy,
@@ -505,12 +493,12 @@ class CompetitionModel {
           json['google_drive_folder_id']?.toString(),
       googleDriveServiceAccountEmail:
           json['googleDriveServiceAccountEmail']?.toString(),
+      googleDriveFolderName: json['googleDriveFolderName']?.toString(),
       googleDriveConfigured: parseBool(json['googleDriveConfigured']),
-      googleDriveOauthClientId: json['googleDriveOauthClientId']?.toString(),
-      googleDriveOauthClientSecretSet:
-          parseBool(json['googleDriveOauthClientSecretSet']),
-      googleDriveOauthRefreshTokenSet:
-          parseBool(json['googleDriveOauthRefreshTokenSet']),
+      googleDriveConnectionId:
+          int.tryParse('${json['googleDriveConnectionId'] ?? ''}'),
+      googleDriveConnectionStatus:
+          json['googleDriveConnectionStatus']?.toString(),
       googleDriveAccountEmail: json['googleDriveAccountEmail']?.toString(),
       categoryConfigs: json['categoryConfigs'] != null
           ? (json['categoryConfigs'] as List)
@@ -534,6 +522,7 @@ class CompetitionModel {
           : null,
       maintenancePaidAsanas: parseBool(json['maintenancePaidAsanas']),
       maintenancePaidChallenge: parseBool(json['maintenancePaidChallenge']),
+      maintenanceFeeStatus: json['maintenanceFeeStatus']?.toString(),
       createdAt: json['createdAt'] != null
           ? (json['createdAt'] is String
                 ? DateTime.parse(json['createdAt'])
@@ -600,16 +589,10 @@ class CompetitionModel {
         'championshipStyle': championshipStyle!.trim(),
       if (competitionMode != null && competitionMode!.trim().isNotEmpty)
         'competitionMode': competitionMode!.trim(),
-      'googleDriveFolderUrl': googleDriveFolderUrl?.trim() ?? '',
-      // Blank client ID removes stored credentials; blank secret/token keep
-      // the stored (encrypted) values, so they are only sent when typed.
-      'googleDriveOauthClientId': googleDriveOauthClientId?.trim() ?? '',
-      if ((googleDriveOauthClientSecret ?? '').trim().isNotEmpty)
-        'googleDriveOauthClientSecret': googleDriveOauthClientSecret!.trim(),
-      if ((googleDriveOauthRefreshToken ?? '').trim().isNotEmpty)
-        'googleDriveOauthRefreshToken': googleDriveOauthRefreshToken!.trim(),
-      if ((googleDriveOauthConnectionId ?? '').trim().isNotEmpty)
-        'googleDriveOauthConnectionId': googleDriveOauthConnectionId!.trim(),
+      // Create only: Drive chosen in "Connect Google Drive"; the server
+      // creates the competition folder in it and assigns it on save.
+      if (googleDriveConnectionId != null)
+        'googleDriveConnectionId': googleDriveConnectionId,
       if (categoryConfigs != null && categoryConfigs!.isNotEmpty)
         'categoryConfigs':
             categoryConfigs!.map((c) => c.toJson()).toList(),
@@ -630,6 +613,11 @@ class CompetitionModel {
         'updatedAt': updatedAt!.toIso8601String(),
     };
   }
+
+  /// Saved On Demand competition whose maintenance fee is not paid yet
+  /// (registration stays closed until it is).
+  bool get isMaintenancePaymentPending =>
+      (maintenanceFeeStatus ?? '').toUpperCase() == 'PENDING';
 
   CompetitionModel copyWith({
     String? id,
@@ -668,14 +656,11 @@ class CompetitionModel {
     String? competitionMode,
     String? googleDriveFolderUrl,
     String? googleDriveFolderId,
+    String? googleDriveFolderName,
     String? googleDriveServiceAccountEmail,
     bool? googleDriveConfigured,
-    String? googleDriveOauthClientId,
-    String? googleDriveOauthClientSecret,
-    String? googleDriveOauthRefreshToken,
-    String? googleDriveOauthConnectionId,
-    bool? googleDriveOauthClientSecretSet,
-    bool? googleDriveOauthRefreshTokenSet,
+    int? googleDriveConnectionId,
+    String? googleDriveConnectionStatus,
     String? googleDriveAccountEmail,
     List<CompetitionCategoryConfigModel>? categoryConfigs,
     List<CompetitionGradeModel>? grades,
@@ -725,20 +710,14 @@ class CompetitionModel {
       googleDriveFolderId: googleDriveFolderId ?? this.googleDriveFolderId,
       googleDriveServiceAccountEmail:
           googleDriveServiceAccountEmail ?? this.googleDriveServiceAccountEmail,
+      googleDriveFolderName:
+          googleDriveFolderName ?? this.googleDriveFolderName,
       googleDriveConfigured:
           googleDriveConfigured ?? this.googleDriveConfigured,
-      googleDriveOauthClientId:
-          googleDriveOauthClientId ?? this.googleDriveOauthClientId,
-      googleDriveOauthClientSecret:
-          googleDriveOauthClientSecret ?? this.googleDriveOauthClientSecret,
-      googleDriveOauthRefreshToken:
-          googleDriveOauthRefreshToken ?? this.googleDriveOauthRefreshToken,
-      googleDriveOauthConnectionId:
-          googleDriveOauthConnectionId ?? this.googleDriveOauthConnectionId,
-      googleDriveOauthClientSecretSet: googleDriveOauthClientSecretSet ??
-          this.googleDriveOauthClientSecretSet,
-      googleDriveOauthRefreshTokenSet: googleDriveOauthRefreshTokenSet ??
-          this.googleDriveOauthRefreshTokenSet,
+      googleDriveConnectionId:
+          googleDriveConnectionId ?? this.googleDriveConnectionId,
+      googleDriveConnectionStatus:
+          googleDriveConnectionStatus ?? this.googleDriveConnectionStatus,
       googleDriveAccountEmail:
           googleDriveAccountEmail ?? this.googleDriveAccountEmail,
       categoryConfigs: categoryConfigs ?? this.categoryConfigs,

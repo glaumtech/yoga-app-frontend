@@ -176,17 +176,20 @@ class EndPoints {
   static String competitionPublic = '/competition/public';
   static String competitionByRegistrationCode(String registrationCode) =>
       '/competition/public/registration/$registrationCode';
-  static String competitionGoogleDriveConfig = '/competition/google-drive-config';
-  static String competitionGoogleDriveTestConnection =
-      '/competition/google-drive/test-connection';
-  static String competitionGoogleDriveOAuthStart =
-      '/competition/google-drive/oauth/start';
-  static String competitionGoogleDriveOAuthStatus(String connectionId) =>
-      '/competition/google-drive/oauth/status/${Uri.encodeComponent(connectionId)}';
 
-  /// Google redirects here after "Connect Google Drive" (backend path).
-  static const String googleDriveOAuthCallbackPath =
-      '/api/google-drive/oauth/callback';
+  /// One-click Google Drive (organizer connections + competition assignment).
+  static const String googleDriveStatus = '/api/google-drive/status';
+  static const String googleDriveOAuthSession = '/api/google-drive/oauth/session';
+  static const String googleDriveOAuthExchange = '/api/google-drive/oauth/exchange';
+  static const String googleDriveOAuthClient = '/api/google-drive/oauth-client';
+  static String googleDriveVerifyConnection(int connectionId) =>
+      '/api/google-drive/connections/$connectionId/verify';
+  static String googleDriveConnection(int connectionId) =>
+      '/api/google-drive/connections/$connectionId';
+  static String googleDriveCompetitionFolder(int competitionId) =>
+      '/api/google-drive/competitions/$competitionId/folder';
+  static String googleDriveCompetitionAssignment(int competitionId) =>
+      '/api/google-drive/competitions/$competitionId/assignment';
 
   /// Participant video upload (public)
   static String participantVideoLogin = '/participant-video/login';
@@ -215,6 +218,23 @@ class EndPoints {
   static String paymentSubscriptionVerify = '/payment/subscription/verify';
   static String paymentRegistrationOrder = '/payment/registration/order';
   static String paymentRegistrationVerify = '/payment/registration/verify';
+  /// Save-first: order for registrations that are already saved (payment pending).
+  static String paymentRegistrationPendingOrder =
+      '/payment/registration/pending-order';
+  static String paymentRegistrationConfirm = '/payment/registration/confirm';
+  /// Ask the server to check Razorpay for an order (after refresh / network drop).
+  static String paymentReconcile = '/payment/reconcile';
+
+  /// Admin "Pending payments" (saved but not paid).
+  static String pendingPayments = '/pending-payments';
+  static String pendingPaymentRegistrationCheck(int id) =>
+      '/pending-payments/registration/$id/check';
+  static String pendingPaymentRegistrationEnable(int id) =>
+      '/pending-payments/registration/$id/enable';
+  static String pendingPaymentCompetitionCheck(int id) =>
+      '/pending-payments/competition/$id/check';
+  static String pendingPaymentCompetitionEnable(int id) =>
+      '/pending-payments/competition/$id/enable';
   static String paymentCompetitionMaintenanceOrder(int competitionId) =>
       '/payment/competition/$competitionId/maintenance-order';
   static String paymentCompetitionMaintenanceVerify(int competitionId) =>

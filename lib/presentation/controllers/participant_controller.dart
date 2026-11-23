@@ -238,6 +238,8 @@ class ParticipantController extends GetxController {
   void clearRegistrationConfirmation() {
     registrationSaved.value = false;
     lastRegisteredParticipant.value = null;
+    pendingPaymentRegistrationId.value = null;
+    registrationPaymentNotice.value = '';
   }
 
   /// Get participant image URL using the participantImage API endpoint
@@ -1540,6 +1542,7 @@ class ParticipantController extends GetxController {
   }
 
   void resetBulkRegistrationForm() {
+    bulkPendingPaymentIds.clear();
     bulkYogaTeacherNameController.clear();
     bulkYogaTeacherCellController.clear();
     bulkInstitutionNameController.clear();
@@ -1761,7 +1764,8 @@ class ParticipantController extends GetxController {
       0,
       (sum, item) => sum + (item.payableRupees * 100).round(),
     );
-    if (payOnline && totalPaise >= 100) {
+    final collectOnline = payOnline && totalPaise >= 100;
+    if (collectOnline) {
       isLoading.value = true;
       errorMessage.value = '';
       try {
@@ -1781,57 +1785,13 @@ class ParticipantController extends GetxController {
         return false;
       }
       isLoading.value = false;
-
-      final lines = <Map<String, dynamic>>[];
-      final grouped = <String, Map<String, dynamic>>{};
-      for (final item in prepared) {
-        if ((item.payableRupees * 100).round() < 100) continue;
-        final key = '${item.categoryId}|${item.mode}|${item.bulkCount}';
-        final existing = grouped[key];
-        if (existing == null) {
-          grouped[key] = {
-            'categoryId': item.categoryId,
-            'categoryMode': item.mode,
-            'bulkCategoryCount': item.bulkCount,
-            'participantCount': 1,
-          };
-        } else {
-          existing['participantCount'] =
-              (existing['participantCount'] as int) + 1;
-        }
-      }
-      lines.addAll(grouped.values);
-      if (lines.isNotEmpty) {
-        final prepaid = await registrationPaymentController
-            .collectRegistrationPayment(
-              competitionId: competitionId,
-              categoryId: prepared.first.categoryId,
-              description:
-                  'Competition registration fee for ${prepared.length} participant(s)',
-              spotRegistration: isSpotRegistration.value,
-              lines: lines,
-            );
-        if (prepaid == null) {
-          final paymentErr = registrationPaymentController.paymentError.value;
-          errorMessage.value = paymentErr.isNotEmpty
-              ? paymentErr
-              : 'Payment failed. Registration was not saved.';
-          return false;
-        }
-        final orderId = prepaid['razorpay_order_id'];
-        final paymentId = prepaid['razorpay_payment_id'];
-        for (final item in prepared) {
-          if (orderId != null && orderId.isNotEmpty) {
-            item.data['razorpayOrderId'] = orderId;
-          }
-          if (paymentId != null && paymentId.isNotEmpty) {
-            item.data['razorpayPaymentId'] = paymentId;
-          }
-        }
-      }
     }
 
+    // Save-first: every participant is stored (payment PENDING) before checkout,
+    // then one payment covers all of them. A failed / interrupted payment keeps
+    // the registrations so they can be paid again or enabled by an admin.
     var savedCount = 0;
+    final payableIds = <int>[];
     try {
       isLoading.value = true;
       errorMessage.value = '';
@@ -1847,8 +1807,11 @@ class ParticipantController extends GetxController {
           isLoading.value = false;
           errorMessage.value = savedCount == 0
               ? (response.message ?? 'Failed to register participant')
-              : 'Payment succeeded. $savedCount of ${prepared.length} participants were saved. ${response.message ?? ''}';
+              : '$savedCount of ${prepared.length} participants were saved. ${response.message ?? ''}';
           SnackbarHelper.showErrorMessage(errorMessage.value);
+          if (payableIds.isNotEmpty) {
+            bulkPendingPaymentIds.assignAll(payableIds);
+          }
           return false;
         }
         item.row.isRegistered.value = true;
@@ -1856,25 +1819,85 @@ class ParticipantController extends GetxController {
           item.row.stage.value = item.stageName;
         }
         savedCount++;
+        final regId = _extractRegistrationId(response.data);
+        if (collectOnline &&
+            regId != null &&
+            (item.payableRupees * 100).round() >= 100) {
+          payableIds.add(regId);
+        }
       }
-
       isLoading.value = false;
-      errorMessage.value = '';
-      if (selectedEventId.value.isNotEmpty) {
-        await loadParticipantsByEventId(
-          selectedEventId.value,
-          resetPage: true,
-        );
-      }
-      await _showBulkRegistrationCompletedDialog(savedCount);
-      resetBulkRegistrationForm();
-      return true;
     } catch (e) {
       isLoading.value = false;
       errorMessage.value = 'Error registering participant: ${e.toString()}';
       SnackbarHelper.showErrorMessage(errorMessage.value);
+      if (payableIds.isNotEmpty) {
+        bulkPendingPaymentIds.assignAll(payableIds);
+      }
       return false;
     }
+
+    var paid = true;
+    if (payableIds.isNotEmpty) {
+      paid = await _payBulkRegistrations(payableIds);
+    }
+
+    errorMessage.value = '';
+    if (selectedEventId.value.isNotEmpty) {
+      await loadParticipantsByEventId(
+        selectedEventId.value,
+        resetPage: true,
+      );
+    }
+    if (!paid) {
+      final err = registrationPaymentController.paymentError.value;
+      errorMessage.value =
+          '$savedCount participant(s) saved, but the payment is not completed'
+          '${err.isNotEmpty ? ' ($err)' : ''}. Use "Pay now" to finish, or '
+          'show the payment proof to the admin.';
+      SnackbarHelper.showErrorMessage(errorMessage.value);
+      return false;
+    }
+    await _showBulkRegistrationCompletedDialog(savedCount);
+    resetBulkRegistrationForm();
+    return true;
+  }
+
+  /// Saved bulk registrations whose single payment has not completed.
+  final RxList<int> bulkPendingPaymentIds = <int>[].obs;
+
+  Future<bool> _payBulkRegistrations(List<int> ids) async {
+    final result = await registrationPaymentController.payForSavedRegistrations(
+      registrationIds: ids,
+      description: 'Competition registration fee for ${ids.length} participant(s)',
+    );
+    if (result != null) {
+      bulkPendingPaymentIds.clear();
+      return true;
+    }
+    bulkPendingPaymentIds.assignAll(ids);
+    return false;
+  }
+
+  /// "Pay now" for bulk registrations that were saved but not paid.
+  Future<bool> retryBulkPendingPayment() async {
+    if (bulkPendingPaymentIds.isEmpty) return false;
+    final ids = List<int>.from(bulkPendingPaymentIds);
+    final ok = await _payBulkRegistrations(ids);
+    if (selectedEventId.value.isNotEmpty) {
+      await loadParticipantsByEventId(selectedEventId.value, resetPage: true);
+    }
+    if (ok) {
+      errorMessage.value = '';
+      await _showBulkRegistrationCompletedDialog(ids.length);
+      resetBulkRegistrationForm();
+    } else {
+      final err = registrationPaymentController.paymentError.value;
+      errorMessage.value =
+          'Payment is not completed${err.isNotEmpty ? ' ($err)' : ''}. '
+          'The participants stay saved — try again or show the payment proof to the admin.';
+    }
+    return ok;
   }
 
   /// GetX dialogs need [GetMaterialApp]. This app uses GoRouter, so a missing
@@ -3801,6 +3824,7 @@ class ParticipantController extends GetxController {
     //   nextRegistrationNo = await _generateNextRegistrationNumber(...);
     // }
 
+    // Online fee for this registration (paid right after it is saved).
     final payBeforeSave = _shouldCollectRegistrationPaymentBeforeSave(
       compController,
       eventId,
@@ -3895,37 +3919,12 @@ class ParticipantController extends GetxController {
       isLoading.value = false;
     }
 
-    Map<String, String>? prepaidCheckout;
-    if (payBeforeSave) {
-      errorMessage.value = '';
-
-      prepaidCheckout = await registrationPaymentController
-          .collectRegistrationPayment(
-            competitionId: competitionId,
-            categoryId: categoryId,
-            description: 'Competition registration fee',
-            spotRegistration: isSpotRegistration.value,
-            categoryMode: selectedCategoryMode.value,
-          );
-      if (prepaidCheckout == null) {
-        final paymentErr = registrationPaymentController.paymentError.value;
-        errorMessage.value = paymentErr.isNotEmpty
-            ? paymentErr
-            : 'Payment failed. Registration was not saved.';
-        return false;
-      }
-    }
-
-    if (prepaidCheckout != null) {
-      final orderId = prepaidCheckout['razorpay_order_id'];
-      final paymentId = prepaidCheckout['razorpay_payment_id'];
-      if (orderId != null && orderId.isNotEmpty) {
-        registrationData['razorpayOrderId'] = orderId;
-      }
-      if (paymentId != null && paymentId.isNotEmpty) {
-        registrationData['razorpayPaymentId'] = paymentId;
-      }
-    }
+    // Save-first: the registration is stored (payment PENDING) before checkout,
+    // so a network drop or page refresh during payment never loses the details.
+    // The payment is then applied by checkout confirm, the Razorpay webhook, the
+    // server reconcile job, or an admin after seeing payment proof.
+    pendingPaymentRegistrationId.value = null;
+    registrationPaymentNotice.value = '';
 
     try {
       isLoading.value = true;
@@ -4003,27 +4002,17 @@ class ParticipantController extends GetxController {
           return false;
         }
 
-        if (prepaidCheckout != null) {
+        _captureLastRegisteredFromCreateResponse(response.data);
+
+        if (payBeforeSave) {
           final regId = _extractRegistrationId(response.data);
           if (regId != null) {
-            try {
-              await registrationPaymentController
-                  .linkCollectedRegistrationPayment(
-                    registrationId: regId,
-                    checkout: prepaidCheckout,
-                  );
-            } catch (e) {
-              isLoading.value = false;
-              errorMessage.value =
-                  'Registration saved but payment link failed: ${e.toString()}';
-              return false;
-            }
+            isLoading.value = false;
+            await _payForSavedRegistration(regId);
           }
         }
 
         isLoading.value = false;
-
-        _captureLastRegisteredFromCreateResponse(response.data);
 
         // Reload participants list if we have an event ID selected
         if (selectedEventId.value.isNotEmpty) {
@@ -4295,6 +4284,99 @@ class ParticipantController extends GetxController {
     if (reg is Map<String, dynamic>) {
       lastRegisteredParticipant.value =
           ParticipantModel.fromRegistrationResponse(reg);
+    }
+  }
+
+  // ---------------------------------------------------------------- save-first payment
+
+  /// Registration saved but its online payment is not confirmed yet.
+  final RxnInt pendingPaymentRegistrationId = RxnInt();
+  final RxString registrationPaymentNotice = ''.obs;
+  final RxBool isRetryingRegistrationPayment = false.obs;
+
+  static const String _paymentPendingNotice =
+      'Registration saved, but the payment is not completed yet. '
+      'Tap "Pay now" to finish. If money was already deducted, tap '
+      '"Check payment status" — or show the payment proof to the organizer.';
+
+  /// Opens checkout for a saved registration and refreshes the receipt.
+  Future<bool> _payForSavedRegistration(int registrationId) async {
+    final result = await registrationPaymentController.payForSavedRegistrations(
+      registrationIds: [registrationId],
+      description: 'Competition registration fee',
+    );
+    if (result != null) {
+      pendingPaymentRegistrationId.value = null;
+      registrationPaymentNotice.value = '';
+      await _refreshLastRegistered(registrationId);
+      return true;
+    }
+    pendingPaymentRegistrationId.value = registrationId;
+    final err = registrationPaymentController.paymentError.value;
+    registrationPaymentNotice.value = err.isNotEmpty
+        ? '$err. $_paymentPendingNotice'
+        : _paymentPendingNotice;
+    return false;
+  }
+
+  /// "Pay now" on the success panel.
+  Future<bool> retryPendingRegistrationPayment() async {
+    final id = pendingPaymentRegistrationId.value ??
+        int.tryParse(lastRegisteredParticipant.value?.id ?? '');
+    if (id == null || isRetryingRegistrationPayment.value) return false;
+    isRetryingRegistrationPayment.value = true;
+    try {
+      return await _payForSavedRegistration(id);
+    } finally {
+      isRetryingRegistrationPayment.value = false;
+    }
+  }
+
+  /// "Check payment status": asks the server to look the order up on Razorpay.
+  Future<bool> checkPendingRegistrationPayment() async {
+    final id = pendingPaymentRegistrationId.value ??
+        int.tryParse(lastRegisteredParticipant.value?.id ?? '');
+    final orderId = registrationPaymentController.lastPendingOrderId.value ??
+        lastRegisteredParticipant.value?.razorpayOrderId;
+    if (id == null || isRetryingRegistrationPayment.value) return false;
+    isRetryingRegistrationPayment.value = true;
+    try {
+      if (orderId != null && orderId.isNotEmpty) {
+        final result =
+            await registrationPaymentController.checkPendingOrder(orderId);
+        if (result != null) {
+          pendingPaymentRegistrationId.value = null;
+          registrationPaymentNotice.value = '';
+          await _refreshLastRegistered(id);
+          return true;
+        }
+      }
+      await _refreshLastRegistered(id);
+      final paid = (lastRegisteredParticipant.value?.paymentStatus ?? '')
+              .toUpperCase() ==
+          'PAID';
+      if (paid) {
+        pendingPaymentRegistrationId.value = null;
+        registrationPaymentNotice.value = '';
+        return true;
+      }
+      registrationPaymentNotice.value =
+          'Payment not received yet. $_paymentPendingNotice';
+      return false;
+    } finally {
+      isRetryingRegistrationPayment.value = false;
+    }
+  }
+
+  Future<void> _refreshLastRegistered(int registrationId) async {
+    try {
+      final response = await _participantRepository
+          .getParticipantRegistrationById('$registrationId');
+      if (response.success && response.data != null) {
+        _captureLastRegisteredFromCreateResponse(response.data);
+      }
+    } catch (_) {
+      // Keep the receipt we already have.
     }
   }
 }

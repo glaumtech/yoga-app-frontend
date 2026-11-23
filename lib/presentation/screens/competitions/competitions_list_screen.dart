@@ -469,6 +469,17 @@ class CompetitionsListScreen extends StatelessWidget {
                       fontSize: 16,
                     ),
                   ),
+                  if (competition.isMaintenancePaymentPending) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Payment pending: registration opens after payment',
+                      style: TextStyle(
+                        color: Colors.orange.shade800,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                   const Divider(height: 24),
                   _buildInfoRow(
                     'Description',
@@ -664,6 +675,31 @@ class CompetitionsListScreen extends StatelessWidget {
   ) {
     return AdminTableActionCell(
       actions: [
+        if (competition.isMaintenancePaymentPending)
+          Obx(() {
+            final busy = controller.competitionPaymentsInProgress
+                .contains(competition.id);
+            return IconButton(
+              icon: busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      Icons.payment,
+                      size: 18,
+                      color: Colors.orange.shade800,
+                    ),
+              onPressed: busy
+                  ? null
+                  : () => controller.payPendingCompetition(competition),
+              tooltip: 'Payment pending: Pay now to open registration',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              visualDensity: VisualDensity.compact,
+            );
+          }),
         Obx(() {
           final permissionStore = Get.isRegistered<PermissionStore>()
               ? Get.find<PermissionStore>()

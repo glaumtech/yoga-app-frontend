@@ -1954,7 +1954,7 @@ class _CategoryAsanasConfigWizardState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Google Drive folder URL is mandatory on the competition form when Video is selected. Share that folder with the app Google Drive account as Editor.',
+                      'When Video is selected, click Connect Google Drive on the competition form and sign in with Google. The app creates the upload folder in your Drive.',
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.4,
