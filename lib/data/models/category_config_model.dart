@@ -11,6 +11,10 @@ class CompetitionCategoryConfigModel {
   String mode;
   /// COUNT | VIDEO | empty when unset (online challenge type).
   String submissionType;
+  /// DAILY | SINGLE — only used when [submissionType] is VIDEO.
+  String videoUploadMode;
+  /// SINGLE mode: how many times a participant may upload.
+  int? maxVideoUploads;
   bool configured;
   String? summary;
 
@@ -79,6 +83,19 @@ class CompetitionCategoryConfigModel {
   double spotFeeAmount;
   bool includeFeeInRegistration;
 
+  bool earlyBirdEnabled;
+  /// Inclusive start date, yyyy-MM-dd.
+  String? earlyBirdFrom;
+  /// Inclusive end date, yyyy-MM-dd.
+  String? earlyBirdTo;
+  double earlyBirdFeeAmount;
+
+  bool bulkDiscountEnabled;
+  String? bulkDiscountFrom;
+  String? bulkDiscountTo;
+  int bulkDiscountMinCount;
+  double bulkDiscountFeeAmount;
+
   /// When true, prize ties can be resolved via a one-asana tie-breaker round.
   bool tieBreakerEnabled;
 
@@ -89,6 +106,8 @@ class CompetitionCategoryConfigModel {
     this.format = 'ASANAS',
     this.mode = 'OFFLINE',
     this.submissionType = '',
+    this.videoUploadMode = 'DAILY',
+    this.maxVideoUploads,
     this.configured = false,
     this.summary,
     this.stageNaming = 'alphabet',
@@ -138,6 +157,15 @@ class CompetitionCategoryConfigModel {
     this.feeAmount = 0,
     this.spotFeeAmount = 0,
     this.includeFeeInRegistration = true,
+    this.earlyBirdEnabled = false,
+    this.earlyBirdFrom,
+    this.earlyBirdTo,
+    this.earlyBirdFeeAmount = 0,
+    this.bulkDiscountEnabled = false,
+    this.bulkDiscountFrom,
+    this.bulkDiscountTo,
+    this.bulkDiscountMinCount = 0,
+    this.bulkDiscountFeeAmount = 0,
   })  : draftId = draftId ??
             'draft-${DateTime.now().microsecondsSinceEpoch}-'
                 '${identityHashCode(categoryName)}',
@@ -226,6 +254,11 @@ class CompetitionCategoryConfigModel {
       feeAmount: 0,
       spotFeeAmount: 0,
       includeFeeInRegistration: true,
+      earlyBirdEnabled: false,
+      earlyBirdFeeAmount: 0,
+      bulkDiscountEnabled: false,
+      bulkDiscountMinCount: 0,
+      bulkDiscountFeeAmount: 0,
       tieBreakerEnabled: false,
     );
     draft.syncGeneratedStages();
@@ -240,6 +273,8 @@ class CompetitionCategoryConfigModel {
     selectedGroups = <String>['LKG', 'UKG', 'I', 'II', 'III', 'IV', 'V'];
     stageAllotment = <String, List<String>>{};
     submissionType = '';
+    videoUploadMode = 'DAILY';
+    maxVideoUploads = null;
     participantsPerStage = 5;
     minimumMarks = 1;
     maximumMarks = 10;
@@ -289,6 +324,15 @@ class CompetitionCategoryConfigModel {
     feeAmount = 0;
     spotFeeAmount = 0;
     includeFeeInRegistration = true;
+    earlyBirdEnabled = false;
+    earlyBirdFrom = null;
+    earlyBirdTo = null;
+    earlyBirdFeeAmount = 0;
+    bulkDiscountEnabled = false;
+    bulkDiscountFrom = null;
+    bulkDiscountTo = null;
+    bulkDiscountMinCount = 0;
+    bulkDiscountFeeAmount = 0;
     tieBreakerEnabled = false;
     summary = null;
     syncGeneratedStages();
@@ -302,6 +346,19 @@ class CompetitionCategoryConfigModel {
   bool get isCountSubmission => submissionTypeNormalized == 'COUNT';
   bool get isVideoSubmission => submissionTypeNormalized == 'VIDEO';
   bool get hasSubmissionType => isCountSubmission || isVideoSubmission;
+  bool get isSingleVideoUpload =>
+      isVideoSubmission && videoUploadMode.trim().toUpperCase() == 'SINGLE';
+  bool get isDailyVideoUpload => isVideoSubmission && !isSingleVideoUpload;
+
+  /// Short label such as "Count", "Daily video" or "Single video (5 uploads)".
+  String get submissionTypeLabel {
+    if (isCountSubmission) return 'Count';
+    if (!isVideoSubmission) return '';
+    if (!isSingleVideoUpload) return 'Daily video';
+    final limit = maxVideoUploads;
+    if (limit == null) return 'Single video';
+    return 'Single video ($limit ${limit == 1 ? 'upload' : 'uploads'})';
+  }
 
   bool get isGradingScoring => scoringMethodNormalized == 'GRADING';
 
@@ -590,6 +647,14 @@ class CompetitionCategoryConfigModel {
         final raw = (json['submissionType'] ?? '').toString().trim().toUpperCase();
         return raw == 'COUNT' || raw == 'VIDEO' ? raw : '';
       }(),
+      videoUploadMode:
+          (json['videoUploadMode'] ?? '').toString().trim().toUpperCase() ==
+                  'SINGLE'
+              ? 'SINGLE'
+              : 'DAILY',
+      maxVideoUploads: json['maxVideoUploads'] is int
+          ? json['maxVideoUploads'] as int
+          : int.tryParse(json['maxVideoUploads']?.toString() ?? ''),
       configured: json['configured'] == true,
       summary: json['summary']?.toString(),
       stageNaming: (json['stageNaming'] ?? 'alphabet').toString(),
@@ -695,6 +760,17 @@ class CompetitionCategoryConfigModel {
         return spot ?? online;
       }(),
       includeFeeInRegistration: json['includeFeeInRegistration'] != false,
+      earlyBirdEnabled: json['earlyBirdEnabled'] == true,
+      earlyBirdFrom: _isoDate(json['earlyBirdFrom']),
+      earlyBirdTo: _isoDate(json['earlyBirdTo']),
+      earlyBirdFeeAmount: _money(json['earlyBirdFeeAmount']),
+      bulkDiscountEnabled: json['bulkDiscountEnabled'] == true,
+      bulkDiscountFrom: _isoDate(json['bulkDiscountFrom']),
+      bulkDiscountTo: _isoDate(json['bulkDiscountTo']),
+      bulkDiscountMinCount: json['bulkDiscountMinCount'] is int
+          ? json['bulkDiscountMinCount'] as int
+          : int.tryParse(json['bulkDiscountMinCount']?.toString() ?? '') ?? 0,
+      bulkDiscountFeeAmount: _money(json['bulkDiscountFeeAmount']),
       tieBreakerEnabled: json['tieBreakerEnabled'] == true,
     );
   }
@@ -710,6 +786,9 @@ class CompetitionCategoryConfigModel {
       'mode': mode.trim().toUpperCase() == 'ONLINE' ? 'ONLINE' : 'OFFLINE',
       if (submissionTypeNormalized.isNotEmpty)
         'submissionType': submissionTypeNormalized,
+      if (isVideoSubmission) 'videoUploadMode': isSingleVideoUpload ? 'SINGLE' : 'DAILY',
+      if (isSingleVideoUpload && maxVideoUploads != null)
+        'maxVideoUploads': maxVideoUploads,
       'configured': configured,
       'summary': displaySummary,
       'stageNaming': stageNaming,
@@ -762,8 +841,45 @@ class CompetitionCategoryConfigModel {
       'feeAmount': feeAmount,
       'spotFeeAmount': spotFeeAmount > 0 ? spotFeeAmount : feeAmount,
       'includeFeeInRegistration': includeFeeInRegistration,
+      'earlyBirdEnabled': earlyBirdEnabled,
+      'earlyBirdFrom': earlyBirdFrom,
+      'earlyBirdTo': earlyBirdTo,
+      'earlyBirdFeeAmount': earlyBirdFeeAmount,
+      'bulkDiscountEnabled': bulkDiscountEnabled,
+      'bulkDiscountFrom': bulkDiscountFrom,
+      'bulkDiscountTo': bulkDiscountTo,
+      'bulkDiscountMinCount': bulkDiscountMinCount,
+      'bulkDiscountFeeAmount': bulkDiscountFeeAmount,
       'tieBreakerEnabled': tieBreakerEnabled,
     };
+  }
+
+  /// Online base after Early Bird and an optional bulk-registration count.
+  /// Spot registration does not use this. When both offers match, the lower
+  /// amount is returned.
+  double resolveDiscountedOnlineFee(
+    double onlineFee, {
+    DateTime? onDate,
+    int? bulkCategoryCount,
+  }) {
+    final day = onDate ?? DateTime.now();
+    double? early;
+    if (earlyBirdEnabled && _dateInRange(earlyBirdFrom, earlyBirdTo, day)) {
+      early = earlyBirdFeeAmount;
+    }
+    double? bulk;
+    if (bulkCategoryCount != null &&
+        bulkCategoryCount > 0 &&
+        bulkDiscountEnabled &&
+        bulkDiscountMinCount >= 1 &&
+        bulkCategoryCount >= bulkDiscountMinCount &&
+        _dateInRange(bulkDiscountFrom, bulkDiscountTo, day)) {
+      bulk = bulkDiscountFeeAmount;
+    }
+    if (early != null && bulk != null) {
+      return early <= bulk ? early : bulk;
+    }
+    return early ?? bulk ?? onlineFee;
   }
 
   CompetitionCategoryConfigModel clone({String? newDraftId}) {
@@ -846,4 +962,35 @@ class VivaQuestionModel {
         'minMarks': minMarks,
         'maxMarks': maxMarks,
       };
+}
+
+String? _isoDate(dynamic value) {
+  if (value == null) return null;
+  final text = value.toString().trim();
+  if (text.isEmpty) return null;
+  return text.length >= 10 ? text.substring(0, 10) : text;
+}
+
+double _money(dynamic value) {
+  if (value is num) return value.toDouble();
+  return double.tryParse(value?.toString() ?? '') ?? 0;
+}
+
+bool _dateInRange(String? from, String? to, DateTime day) {
+  final start = _parseIsoDate(from);
+  final end = _parseIsoDate(to);
+  if (start == null || end == null) return false;
+  final current = DateTime(day.year, day.month, day.day);
+  return !current.isBefore(start) && !current.isAfter(end);
+}
+
+DateTime? _parseIsoDate(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final parts = raw.trim().split('-');
+  if (parts.length < 3) return null;
+  final year = int.tryParse(parts[0]);
+  final month = int.tryParse(parts[1]);
+  final date = int.tryParse(parts[2]);
+  if (year == null || month == null || date == null) return null;
+  return DateTime(year, month, date);
 }

@@ -43,18 +43,39 @@ class CompetitionModel {
   /// Display map from API `stageGroups`: stage name -> group names.
   final Map<String, List<String>>? stageGroupLabels;
   final String? brochureUrl;
+  /// Opaque public registration code used in share/QR URLs (not sequential id).
+  final String? registrationCode;
   final String? registrationUrl;
   /// SEPARATE_CATEGORY or FROM_FIRST_PLACE_WINNERS
   final String? championshipStyle;
   /// ONLINE or OFFLINE
   final String? competitionMode;
-  /// Organizer Google Drive folder link for participant video uploads.
+  /// Competition folder in Google Drive where participant videos are stored.
   final String? googleDriveFolderUrl;
   final String? googleDriveFolderId;
+  final String? googleDriveFolderName;
   final String? googleDriveServiceAccountEmail;
   final bool googleDriveConfigured;
+
+  /// Organizer Google Drive connection used by this competition. On create it
+  /// is the Drive chosen in "Connect Google Drive" (folder created on save).
+  final int? googleDriveConnectionId;
+
+  /// Id of the competition this one was renewed from (null when created from
+  /// scratch). Sent on create to link a renewal to its source.
+  final int? renewedFromCompetitionId;
+
+  /// ACTIVE, REAUTH_REQUIRED, DISCONNECTED, LEGACY or null.
+  final String? googleDriveConnectionStatus;
+
+  /// Google account the competition's videos are stored with.
+  final String? googleDriveAccountEmail;
   final List<CompetitionCategoryConfigModel>? categoryConfigs;
   final List<CompetitionGradeModel>? grades;
+  final bool maintenancePaidAsanas;
+  final bool maintenancePaidChallenge;
+  /// On Demand maintenance fee: NOT_REQUIRED, PENDING (saved, not paid) or PAID.
+  final String? maintenanceFeeStatus;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final String? createdBy;
@@ -91,15 +112,24 @@ class CompetitionModel {
     this.stageGroups,
     this.stageGroupLabels,
     this.brochureUrl,
+    this.registrationCode,
     this.registrationUrl,
     this.championshipStyle,
     this.competitionMode,
     this.googleDriveFolderUrl,
     this.googleDriveFolderId,
+    this.googleDriveFolderName,
     this.googleDriveServiceAccountEmail,
     this.googleDriveConfigured = false,
+    this.googleDriveConnectionId,
+    this.renewedFromCompetitionId,
+    this.googleDriveConnectionStatus,
+    this.googleDriveAccountEmail,
     this.categoryConfigs,
     this.grades,
+    this.maintenancePaidAsanas = false,
+    this.maintenancePaidChallenge = false,
+    this.maintenanceFeeStatus,
     this.createdAt,
     this.updatedAt,
     this.createdBy,
@@ -450,6 +480,8 @@ class CompetitionModel {
             ),
       brochureUrl:
           json['brochureUrl']?.toString() ?? json['brochure_url']?.toString(),
+      registrationCode: json['registrationCode']?.toString() ??
+          json['registration_code']?.toString(),
       registrationUrl: json['registrationUrl']?.toString(),
       championshipStyle:
           json['championshipStyle']?.toString() ??
@@ -466,7 +498,15 @@ class CompetitionModel {
           json['google_drive_folder_id']?.toString(),
       googleDriveServiceAccountEmail:
           json['googleDriveServiceAccountEmail']?.toString(),
+      googleDriveFolderName: json['googleDriveFolderName']?.toString(),
       googleDriveConfigured: parseBool(json['googleDriveConfigured']),
+      googleDriveConnectionId:
+          int.tryParse('${json['googleDriveConnectionId'] ?? ''}'),
+      renewedFromCompetitionId:
+          int.tryParse('${json['renewedFromCompetitionId'] ?? ''}'),
+      googleDriveConnectionStatus:
+          json['googleDriveConnectionStatus']?.toString(),
+      googleDriveAccountEmail: json['googleDriveAccountEmail']?.toString(),
       categoryConfigs: json['categoryConfigs'] != null
           ? (json['categoryConfigs'] as List)
                 .whereType<Map>()
@@ -487,6 +527,9 @@ class CompetitionModel {
                 )
                 .toList()
           : null,
+      maintenancePaidAsanas: parseBool(json['maintenancePaidAsanas']),
+      maintenancePaidChallenge: parseBool(json['maintenancePaidChallenge']),
+      maintenanceFeeStatus: json['maintenanceFeeStatus']?.toString(),
       createdAt: json['createdAt'] != null
           ? (json['createdAt'] is String
                 ? DateTime.parse(json['createdAt'])
@@ -553,7 +596,12 @@ class CompetitionModel {
         'championshipStyle': championshipStyle!.trim(),
       if (competitionMode != null && competitionMode!.trim().isNotEmpty)
         'competitionMode': competitionMode!.trim(),
-      'googleDriveFolderUrl': googleDriveFolderUrl?.trim() ?? '',
+      // Create only: Drive chosen in "Connect Google Drive"; the server
+      // creates the competition folder in it and assigns it on save.
+      if (googleDriveConnectionId != null)
+        'googleDriveConnectionId': googleDriveConnectionId,
+      if (renewedFromCompetitionId != null)
+        'renewedFromCompetitionId': renewedFromCompetitionId,
       if (categoryConfigs != null && categoryConfigs!.isNotEmpty)
         'categoryConfigs':
             categoryConfigs!.map((c) => c.toJson()).toList(),
@@ -574,6 +622,11 @@ class CompetitionModel {
         'updatedAt': updatedAt!.toIso8601String(),
     };
   }
+
+  /// Saved On Demand competition whose maintenance fee is not paid yet
+  /// (registration stays closed until it is).
+  bool get isMaintenancePaymentPending =>
+      (maintenanceFeeStatus ?? '').toUpperCase() == 'PENDING';
 
   CompetitionModel copyWith({
     String? id,
@@ -606,13 +659,19 @@ class CompetitionModel {
     Map<String, List<int>>? stageGroups,
     Map<String, List<String>>? stageGroupLabels,
     String? brochureUrl,
+    String? registrationCode,
     String? registrationUrl,
     String? championshipStyle,
     String? competitionMode,
     String? googleDriveFolderUrl,
     String? googleDriveFolderId,
+    String? googleDriveFolderName,
     String? googleDriveServiceAccountEmail,
     bool? googleDriveConfigured,
+    int? googleDriveConnectionId,
+    int? renewedFromCompetitionId,
+    String? googleDriveConnectionStatus,
+    String? googleDriveAccountEmail,
     List<CompetitionCategoryConfigModel>? categoryConfigs,
     List<CompetitionGradeModel>? grades,
     DateTime? createdAt,
@@ -653,6 +712,7 @@ class CompetitionModel {
       stageGroups: stageGroups ?? this.stageGroups,
       stageGroupLabels: stageGroupLabels ?? this.stageGroupLabels,
       brochureUrl: brochureUrl ?? this.brochureUrl,
+      registrationCode: registrationCode ?? this.registrationCode,
       registrationUrl: registrationUrl ?? this.registrationUrl,
       championshipStyle: championshipStyle ?? this.championshipStyle,
       competitionMode: competitionMode ?? this.competitionMode,
@@ -660,8 +720,18 @@ class CompetitionModel {
       googleDriveFolderId: googleDriveFolderId ?? this.googleDriveFolderId,
       googleDriveServiceAccountEmail:
           googleDriveServiceAccountEmail ?? this.googleDriveServiceAccountEmail,
+      googleDriveFolderName:
+          googleDriveFolderName ?? this.googleDriveFolderName,
       googleDriveConfigured:
           googleDriveConfigured ?? this.googleDriveConfigured,
+      googleDriveConnectionId:
+          googleDriveConnectionId ?? this.googleDriveConnectionId,
+      renewedFromCompetitionId:
+          renewedFromCompetitionId ?? this.renewedFromCompetitionId,
+      googleDriveConnectionStatus:
+          googleDriveConnectionStatus ?? this.googleDriveConnectionStatus,
+      googleDriveAccountEmail:
+          googleDriveAccountEmail ?? this.googleDriveAccountEmail,
       categoryConfigs: categoryConfigs ?? this.categoryConfigs,
       grades: grades ?? this.grades,
       createdAt: createdAt ?? this.createdAt,
@@ -760,6 +830,8 @@ class HomeCompetitionModel {
   final String? brochureUrl;
   final String? brochureFilePath;
   final String status;
+  /// Opaque public registration code used in share/QR URLs (not sequential id).
+  final String? registrationCode;
   final String? registrationUrl;
   final String? participantsUrl;
   final String? paymentModel;
@@ -768,6 +840,7 @@ class HomeCompetitionModel {
   final String? manualPaymentQrUrl;
   final bool maintenanceFeePaid;
   final bool registrationOpen;
+  final bool hasPublicFeedback;
 
   HomeCompetitionModel({
     this.id,
@@ -788,6 +861,7 @@ class HomeCompetitionModel {
     this.brochureUrl,
     this.brochureFilePath,
     this.status = 'upcoming',
+    this.registrationCode,
     this.registrationUrl,
     this.participantsUrl,
     this.paymentModel,
@@ -796,6 +870,7 @@ class HomeCompetitionModel {
     this.manualPaymentQrUrl,
     this.maintenanceFeePaid = true,
     this.registrationOpen = true,
+    this.hasPublicFeedback = false,
   });
 
   bool get isPayPerParticipant => paymentModel == 'PAY_PER_PARTICIPANT';
@@ -845,6 +920,8 @@ class HomeCompetitionModel {
       brochureUrl: json['brochureUrl']?.toString(),
       brochureFilePath: json['brochureFilePath']?.toString(),
       status: json['status']?.toString() ?? 'upcoming',
+      registrationCode: json['registrationCode']?.toString() ??
+          json['registration_code']?.toString(),
       registrationUrl: json['registrationUrl']?.toString(),
       participantsUrl: json['participantsUrl']?.toString(),
       paymentModel: json['paymentModel']?.toString(),
@@ -855,10 +932,23 @@ class HomeCompetitionModel {
       manualPaymentQrUrl: json['manualPaymentQrUrl']?.toString(),
       maintenanceFeePaid: json['maintenanceFeePaid'] == true,
       registrationOpen: json['registrationOpen'] != false,
+      hasPublicFeedback: json['hasPublicFeedback'] == true,
     );
   }
 
   String? get idStr => id?.toString();
+
+  /// True when Display Ad From is unset or today's date is on/after that day.
+  bool get isVisibleOnPublicListing {
+    final raw = displayAdFrom?.trim();
+    if (raw == null || raw.isEmpty) return true;
+    final ad = DateTime.tryParse(raw);
+    if (ad == null) return true;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final adDay = DateTime(ad.year, ad.month, ad.day);
+    return !adDay.isAfter(today);
+  }
 
   DateTime? get eventEndDateTime {
     final endDateRaw = eventEndDate?.trim();
