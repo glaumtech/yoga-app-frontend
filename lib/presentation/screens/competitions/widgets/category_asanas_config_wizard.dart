@@ -219,6 +219,7 @@ class _CategoryAsanasConfigWizardState
   late TextEditingController _stageCountController;
   late TextEditingController _durationDaysController;
   late TextEditingController _howManyTimesController;
+  late TextEditingController _maxVideoUploadsController;
 
   /// When false, Upgrade Top / Upgrade To Category stay hidden and cleared.
   late bool _upgradeEnabled;
@@ -383,6 +384,9 @@ class _CategoryAsanasConfigWizardState
     _howManyTimesController = TextEditingController(
       text: _config.howManyTimes == null ? '' : '${_config.howManyTimes}',
     );
+    _maxVideoUploadsController = TextEditingController(
+      text: _config.maxVideoUploads == null ? '' : '${_config.maxVideoUploads}',
+    );
   }
 
   @override
@@ -397,6 +401,7 @@ class _CategoryAsanasConfigWizardState
     _stageCountController.dispose();
     _durationDaysController.dispose();
     _howManyTimesController.dispose();
+    _maxVideoUploadsController.dispose();
     for (final entry in _gradeEntries) {
       entry.dispose();
     }
@@ -675,6 +680,15 @@ class _CategoryAsanasConfigWizardState
       );
       return;
     }
+    if (current.id == _WizardStepId.submissionType) {
+      final uploadRuleError = _videoUploadRuleError();
+      if (uploadRuleError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(uploadRuleError)),
+        );
+        return;
+      }
+    }
     _goToStep(_currentStep + 1);
   }
 
@@ -708,6 +722,20 @@ class _CategoryAsanasConfigWizardState
           const SnackBar(
             content: Text('Select Video or Count to continue.'),
           ),
+        );
+      }
+      return;
+    }
+    final uploadRuleError =
+        _config.isOnlineMode ? _videoUploadRuleError() : null;
+    if (uploadRuleError != null) {
+      final typeIndex = _visibleSteps.indexWhere(
+        (s) => s.id == _WizardStepId.submissionType,
+      );
+      if (typeIndex >= 0) _goToStep(typeIndex + 1);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(uploadRuleError)),
         );
       }
       return;
@@ -917,7 +945,7 @@ class _CategoryAsanasConfigWizardState
                         ),
                         if (_config.isOnlineMode && _config.hasSubmissionType)
                           _badge(
-                            _config.isVideoSubmission ? 'Video' : 'Count',
+                            _config.submissionTypeLabel,
                             bg: _config.isVideoSubmission
                                 ? const Color(0xFFFEF3C7)
                                 : primary.withValues(alpha: 0.12),
@@ -1877,6 +1905,389 @@ class _CategoryAsanasConfigWizardState
     });
   }
 
+  static const int _maxVideoUploadLimit = 100;
+
+  /// Null when the Video upload rule is complete; otherwise the message to show.
+  String? _videoUploadRuleError() {
+    if (!_config.isSingleVideoUpload) return null;
+    final limit = _config.maxVideoUploads;
+    if (limit == null || limit < 1 || limit > _maxVideoUploadLimit) {
+      return 'Enter how many uploads are allowed (1 to $_maxVideoUploadLimit).';
+    }
+    return null;
+  }
+
+  static const int _defaultVideoUploadLimit = 3;
+
+  void _selectVideoUploadMode(String mode) {
+    if (_readOnly) return;
+    setState(() {
+      _config.videoUploadMode = mode == 'SINGLE' ? 'SINGLE' : 'DAILY';
+      if (_config.isSingleVideoUpload) {
+        // Start from a sensible default instead of an empty, already-invalid field.
+        _config.maxVideoUploads ??= _defaultVideoUploadLimit;
+        _maxVideoUploadsController.text = '${_config.maxVideoUploads}';
+      } else {
+        _config.maxVideoUploads = null;
+        _maxVideoUploadsController.clear();
+      }
+    });
+  }
+
+  void _stepMaxVideoUploads(int delta) {
+    if (_readOnly) return;
+    final current = _config.maxVideoUploads ?? _defaultVideoUploadLimit;
+    final next = (current + delta).clamp(1, _maxVideoUploadLimit);
+    setState(() {
+      _config.maxVideoUploads = next;
+      _maxVideoUploadsController.text = '$next';
+    });
+  }
+
+  Widget _buildVideoSettingsPanel(Color primary) {
+    final single = _config.isSingleVideoUpload;
+    final limit = _config.maxVideoUploads;
+    final ruleError = _videoUploadRuleError();
+    final summary = single
+        ? (limit == null || ruleError != null
+            ? 'Set an upload limit to continue.'
+            : 'Participants can upload up to $limit ${limit == 1 ? 'time' : 'times'}. '
+                'Each upload replaces the previous one, and the latest is scored.')
+        : 'Participants upload one video per day. Re-uploading on the same day replaces that day\'s video.';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 16, color: primary),
+              const SizedBox(width: 6),
+              Text(
+                'VIDEO SETTINGS',
+                style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 0.6,
+                  fontWeight: FontWeight.w800,
+                  color: primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Upload frequency',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: Colors.grey.shade800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked = constraints.maxWidth < 520;
+              final daily = _videoModeTile(
+                primary: primary,
+                selected: !single,
+                icon: Icons.event_repeat_outlined,
+                title: 'Daily video',
+                subtitle: 'One video each day',
+                onTap: () => _selectVideoUploadMode('DAILY'),
+              );
+              final once = _videoModeTile(
+                primary: primary,
+                selected: single,
+                icon: Icons.video_file_outlined,
+                title: 'Single video',
+                subtitle: 'One video for the whole competition',
+                onTap: () => _selectVideoUploadMode('SINGLE'),
+              );
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [daily, const SizedBox(height: 8), once],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: daily),
+                  const SizedBox(width: 10),
+                  Expanded(child: once),
+                ],
+              );
+            },
+          ),
+          if (single) ...[
+            const SizedBox(height: 14),
+            Divider(height: 1, color: Colors.grey.shade200),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final stacked = constraints.maxWidth < 420;
+                final label = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Upload limit',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Maximum uploads per participant (1–$_maxVideoUploadLimit)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                );
+                final stepper = _uploadLimitStepper(primary, hasError: ruleError != null);
+                if (stacked) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [label, const SizedBox(height: 10), stepper],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 12),
+                    stepper,
+                  ],
+                );
+              },
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                ruleError != null ? Icons.error_outline : Icons.info_outline,
+                size: 16,
+                color: ruleError != null ? Colors.red.shade600 : Colors.grey.shade500,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  summary,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: ruleError != null ? Colors.red.shade700 : Colors.grey.shade700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _videoModeTile({
+    required Color primary,
+    required bool selected,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected ? Colors.white : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: _readOnly ? null : onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? primary.withValues(alpha: 0.6) : Colors.grey.shade300,
+              width: selected ? 1.5 : 1,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: primary.withValues(alpha: 0.08),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: selected ? primary : Colors.grey.shade500),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? primary : Colors.grey.shade800,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                size: 18,
+                color: selected ? primary : Colors.grey.shade400,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _uploadLimitStepper(Color primary, {required bool hasError}) {
+    final value = _config.maxVideoUploads;
+    Widget button(IconData icon, int delta, bool enabled) {
+      return SizedBox(
+        width: 36,
+        height: 38,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 18,
+          splashRadius: 18,
+          color: primary,
+          disabledColor: Colors.grey.shade300,
+          onPressed: _readOnly || !enabled ? null : () => _stepMaxVideoUploads(delta),
+          icon: Icon(icon),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: hasError ? Colors.red.shade400 : Colors.grey.shade300,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(Icons.remove_rounded, -1, value == null || value > 1),
+          SizedBox(
+            width: 48,
+            child: TextFormField(
+              controller: _maxVideoUploadsController,
+              enabled: !_readOnly,
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(3),
+              ],
+              decoration: const InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(vertical: 10),
+                hintText: '—',
+              ),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              onChanged: (v) {
+                setState(() {
+                  _config.maxVideoUploads = int.tryParse(v.trim());
+                });
+              },
+            ),
+          ),
+          button(Icons.add_rounded, 1, value == null || value < _maxVideoUploadLimit),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: const BorderRadius.horizontal(right: Radius.circular(9)),
+              border: Border(left: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: Text(
+              'uploads',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _driveRequirementNote() {
+    const fg = Color(0xFF1E40AF);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.add_to_drive_outlined, size: 18, color: fg),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: const TextStyle(fontSize: 12, height: 1.45, color: fg),
+                children: const [
+                  TextSpan(
+                    text: 'Google Drive required. ',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(text: 'Use '),
+                  TextSpan(
+                    text: 'Connect Google Drive',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(
+                    text: ' on the competition form. The upload folder is created for you, '
+                        'and jury scoring is set up in the next steps.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSubmissionTypeStep(Color primary) {
     final selectedCount = _config.isCountSubmission;
     final selectedVideo = _config.isVideoSubmission;
@@ -1902,7 +2313,7 @@ class _CategoryAsanasConfigWizardState
                 icon: Icons.videocam_outlined,
                 title: 'Video',
                 description:
-                    'Participants upload MP4 videos. Files are saved to the mapped Google Drive folder.',
+                    'Participants upload MP4 videos, saved to your Google Drive. Jury scores them.',
               );
               final countCard = _buildSubmissionOptionCard(
                 primary: primary,
@@ -1935,43 +2346,9 @@ class _CategoryAsanasConfigWizardState
           ),
           if (selectedVideo) ...[
             const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF3C7),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFF59E0B)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.folder_shared_outlined,
-                    size: 18,
-                    color: Color(0xFFB45309),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'When Video is selected, click Connect Google Drive on the competition form and sign in with Google. The app creates the upload folder in your Drive.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.4,
-                        color: Colors.brown.shade800,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            ...[
-              'Participants upload videos during the challenge period',
-              'Uploads are stored under the competition Google Drive folder',
-              'Scoring and jury steps are available after this step',
-            ].map((line) => _submissionBullet(primary, line)),
+            _buildVideoSettingsPanel(primary),
+            const SizedBox(height: 12),
+            _driveRequirementNote(),
           ] else if (selectedCount) ...[
             const SizedBox(height: 14),
             ...[
@@ -2021,6 +2398,7 @@ class _CategoryAsanasConfigWizardState
     required IconData icon,
     required String title,
     required String description,
+    VoidCallback? onTap,
   }) {
     return Material(
       color: selected
@@ -2028,7 +2406,7 @@ class _CategoryAsanasConfigWizardState
           : Colors.white,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
-        onTap: _readOnly ? null : () => _selectSubmissionType(value),
+        onTap: _readOnly ? null : (onTap ?? () => _selectSubmissionType(value)),
         borderRadius: BorderRadius.circular(12),
         child: Container(
           width: double.infinity,
@@ -2077,19 +2455,13 @@ class _CategoryAsanasConfigWizardState
                             ),
                           ),
                         ),
-                        if (selected)
-                          _badge(
-                            'Active',
-                            bg: primary.withValues(alpha: 0.14),
-                            fg: primary,
-                            border: primary.withValues(alpha: 0.3),
-                          )
-                        else
-                          Icon(
-                            Icons.radio_button_unchecked,
-                            size: 18,
-                            color: Colors.grey.shade400,
-                          ),
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: 20,
+                          color: selected ? primary : Colors.grey.shade400,
+                        ),
                       ],
                     ),
                     const SizedBox(height: 4),

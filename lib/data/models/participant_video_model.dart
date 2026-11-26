@@ -203,6 +203,15 @@ class ParticipantVideoSession {
   final String? lockedMode;
   /// COUNT or VIDEO from category configuration; empty when the participant may choose.
   final String? configuredType;
+
+  /// DAILY or SINGLE when [configuredType] is VIDEO.
+  final String? videoUploadMode;
+
+  /// SINGLE mode upload limit; null when there is no limit.
+  final int? maxVideoUploads;
+
+  /// Successful video saves (file or URL) so far.
+  final int videoUploadsUsed;
   final int? competitionId;
   final int? categoryId;
   final int? stageId;
@@ -228,6 +237,9 @@ class ParticipantVideoSession {
     this.startedOn,
     this.lockedMode,
     this.configuredType,
+    this.videoUploadMode,
+    this.maxVideoUploads,
+    this.videoUploadsUsed = 0,
     this.competitionId,
     this.categoryId,
     this.stageId,
@@ -253,6 +265,26 @@ class ParticipantVideoSession {
   }
 
   bool get hasSavedUrl => video?.hasUrl == true;
+
+  bool get isVideoType {
+    final type = (configuredType ?? lockedMode)?.trim().toUpperCase();
+    return type == 'VIDEO';
+  }
+
+  bool get isSingleVideo =>
+      isVideoType && (videoUploadMode ?? '').trim().toUpperCase() == 'SINGLE';
+
+  bool get isDailyVideo => isVideoType && !isSingleVideo;
+
+  /// Remaining uploads in SINGLE mode; null when unlimited or not SINGLE.
+  int? get videoUploadsRemaining {
+    final limit = maxVideoUploads;
+    if (!isSingleVideo || limit == null) return null;
+    final left = limit - videoUploadsUsed;
+    return left < 0 ? 0 : left;
+  }
+
+  bool get videoUploadLimitReached => videoUploadsRemaining == 0;
 
   ParticipantVideoModel? entryFor(DateTime date) {
     final key = _dateKey(date);
@@ -280,6 +312,9 @@ class ParticipantVideoSession {
     DateTime? startedOn,
     String? lockedMode,
     String? configuredType,
+    String? videoUploadMode,
+    int? maxVideoUploads,
+    int? videoUploadsUsed,
     int? competitionId,
     int? categoryId,
     int? stageId,
@@ -306,6 +341,9 @@ class ParticipantVideoSession {
       startedOn: startedOn ?? this.startedOn,
       lockedMode: lockedMode ?? this.lockedMode,
       configuredType: configuredType ?? this.configuredType,
+      videoUploadMode: videoUploadMode ?? this.videoUploadMode,
+      maxVideoUploads: maxVideoUploads ?? this.maxVideoUploads,
+      videoUploadsUsed: videoUploadsUsed ?? this.videoUploadsUsed,
       competitionId: competitionId ?? this.competitionId,
       categoryId: categoryId ?? this.categoryId,
       stageId: stageId ?? this.stageId,
@@ -391,6 +429,13 @@ class ParticipantVideoSession {
       startedOn: _parseDate(json['startedOn']),
       lockedMode: json['lockedMode']?.toString(),
       configuredType: json['configuredType']?.toString(),
+      videoUploadMode: json['videoUploadMode']?.toString(),
+      maxVideoUploads: json['maxVideoUploads'] is int
+          ? json['maxVideoUploads'] as int
+          : int.tryParse(json['maxVideoUploads']?.toString() ?? ''),
+      videoUploadsUsed: json['videoUploadsUsed'] is int
+          ? json['videoUploadsUsed'] as int
+          : int.tryParse(json['videoUploadsUsed']?.toString() ?? '') ?? 0,
       competitionId: json['competitionId'] is int
           ? json['competitionId'] as int
           : int.tryParse(json['competitionId']?.toString() ?? ''),

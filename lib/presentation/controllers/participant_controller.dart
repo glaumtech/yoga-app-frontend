@@ -1548,6 +1548,7 @@ class ParticipantController extends GetxController {
     bulkInstitutionNameController.clear();
     isSpotRegistration.value = false;
     optForECertificate.value = true;
+    termsAccepted.value = false;
     for (final row in bulkRegistrationRows) {
       row.dispose();
     }
@@ -1561,11 +1562,21 @@ class ParticipantController extends GetxController {
 
   /// Registers the active (last unregistered) bulk row, keeps saved rows visible,
   /// and appends a new empty row. Common fields reset only on list / navigation.
+  ///
+  /// [requireTerms] is set by the public registration page, where the
+  /// terms & conditions checkbox must be ticked before registering.
   Future<bool> registerCurrentBulkParticipant({
     required CompetitionController competitionController,
+    bool requireTerms = false,
   }) async {
     if (!formKey.currentState!.validate()) {
       scrollToFirstInvalidFormField();
+      return false;
+    }
+
+    if (requireTerms && !termsAccepted.value) {
+      errorMessage.value = 'Please accept the terms and conditions';
+      scrollToSection(termsFieldKey);
       return false;
     }
 

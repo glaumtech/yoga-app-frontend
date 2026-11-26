@@ -425,6 +425,11 @@ class CompetitionController extends GetxController {
   final Rx<TimeOfDay?> eventStartTime = Rx<TimeOfDay?>(null);
   final Rx<TimeOfDay?> eventEndTime = Rx<TimeOfDay?>(null);
   final Rx<DateTime?> displayAdFrom = Rx<DateTime?>(null);
+
+  /// Set while the Create form holds a renewal of an existing competition:
+  /// saving links the new competition to it so its end-date reminder stops.
+  final Rxn<int> renewingFromCompetitionId = Rxn<int>();
+  final RxString renewingFromCompetitionName = ''.obs;
   final RxBool publishResultNow = false.obs;
   final Rx<TimeOfDay?> resultsPublishTime = Rx<TimeOfDay?>(null);
   final RxBool spotRegistration = false.obs;
@@ -3679,6 +3684,7 @@ class CompetitionController extends GetxController {
         competitionMode: competitionMode.value,
         // Drive chosen in "Connect Google Drive" (folder created on save).
         googleDriveConnectionId: pendingGoogleDriveConnection.value?.id,
+        renewedFromCompetitionId: renewingFromCompetitionId.value,
         categoryConfigs: configs.isNotEmpty ? configs : null,
         bestSchoolAwardMinParticipants: _parsedBestSchoolAwardMinParticipants(),
         grades: buildGradesForSubmit(),
@@ -4151,6 +4157,7 @@ class CompetitionController extends GetxController {
     bool isView = false,
     bool asCreateDuplicate = false,
   }) {
+    _clearRenewalSource();
     if (asCreateDuplicate) {
       isEditMode.value = false;
       isViewMode.value = false;
@@ -4448,7 +4455,7 @@ class CompetitionController extends GetxController {
 
   /// Opens the Create form filled with this competition's details.
   /// Save creates a new competition and runs the same create validation.
-  Future<void> duplicateCompetition(
+  Future<bool> duplicateCompetition(
     BuildContext context,
     CompetitionModel competition,
   ) async {
@@ -4482,11 +4489,137 @@ class CompetitionController extends GetxController {
 
       isListView.value = false;
       prepareFormAfterShowing();
+      return true;
     } catch (e) {
       _notifyError('Unable to duplicate competition: ${e.toString()}');
+      return false;
     } finally {
       isLoading.value = false;
     }
+  }
+
+  /// Renews [competition]: opens the Create form with a full copy of it
+  /// (details, categories and their configurations, prizes, stages, grades,
+  /// brochure), a new name, and every date moved forward so the new event
+  /// starts after the old one ends. Nothing is saved until the organizer
+  /// reviews the form and clicks Save; saving links the renewal to its source.
+  Future<bool> renewCompetition(
+    BuildContext context,
+    CompetitionModel competition,
+  ) async {
+    final sourceId = int.tryParse(competition.id ?? '');
+    final sourceName = competition.competitionName;
+    final ok = await duplicateCompetition(context, competition);
+    if (!ok) return false;
+
+    final offset = _renewalDateOffset(eventStartDate.value, eventEndDate.value);
+    if (offset.inDays != 0) {
+      DateTime? shift(DateTime? d) => d?.add(offset);
+      eventStartDate.value = shift(eventStartDate.value);
+      eventEndDate.value = shift(eventEndDate.value);
+      displayAdFrom.value = shift(displayAdFrom.value);
+      for (final draft in categoryConfigDrafts) {
+        draft.earlyBirdFrom = _shiftIsoDate(draft.earlyBirdFrom, offset);
+        draft.earlyBirdTo = _shiftIsoDate(draft.earlyBirdTo, offset);
+        draft.bulkDiscountFrom = _shiftIsoDate(draft.bulkDiscountFrom, offset);
+        draft.bulkDiscountTo = _shiftIsoDate(draft.bulkDiscountTo, offset);
+      }
+      categoryConfigDrafts.refresh();
+      notifyCompetitionDatesChanged();
+    }
+
+    final newName = await _suggestRenewalName(
+      sourceName,
+      eventStartDate.value,
+    );
+    competitionNameController.text = newName;
+    _draftCompetitionName = newName;
+
+    renewingFromCompetitionId.value = sourceId;
+    renewingFromCompetitionName.value = sourceName;
+    prepareFormAfterShowing();
+    _notifySuccess(
+      'A copy of "$sourceName" is ready. Review the name and dates, '
+      'then save to create the renewed competition.',
+    );
+    return true;
+  }
+
+  /// Loads competition [competitionId] and renews it (see [renewCompetition]).
+  Future<bool> renewCompetitionById(
+    BuildContext context,
+    int competitionId,
+  ) async {
+    final response = await _repository.getCompetitionById(competitionId);
+    if (!response.success || response.data == null) {
+      _notifyError(response.message ?? 'Unable to load competition to renew');
+      return false;
+    }
+    // The caller may have navigated away (its context unmounted); the form
+    // state lives in this controller, so continue regardless.
+    return renewCompetition(context, response.data!);
+  }
+
+  /// Stop treating the form as a renewal (it then saves as a plain copy).
+  void cancelRenewal() => _clearRenewalSource();
+
+  void _clearRenewalSource() {
+    renewingFromCompetitionId.value = null;
+    renewingFromCompetitionName.value = '';
+  }
+
+  /// Moves the event so it starts the day after the old one ended, keeping
+  /// its length; if that is still in the past, it starts tomorrow instead.
+  Duration _renewalDateOffset(DateTime? start, DateTime? end) {
+    if (start == null || end == null) return Duration.zero;
+    final s = _dateOnly(start);
+    final e = _dateOnly(end);
+    var days = e.difference(s).inDays + 1;
+    final tomorrow = _dateOnly(DateTime.now()).add(const Duration(days: 1));
+    if (s.add(Duration(days: days)).isBefore(tomorrow)) {
+      days = tomorrow.difference(s).inDays;
+    }
+    return Duration(days: days);
+  }
+
+  String? _shiftIsoDate(String? iso, Duration offset) {
+    if (iso == null || iso.isEmpty) return iso;
+    final parsed = DateTime.tryParse(iso);
+    if (parsed == null) return iso;
+    final d = _dateOnly(parsed).add(offset);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)}';
+  }
+
+  /// "Yoga Meet 2026" -> "Yoga Meet 2027" when the new start year differs;
+  /// otherwise "<name> (Renewed)", numbered if that name is already taken.
+  Future<String> _suggestRenewalName(String name, DateTime? newStart) async {
+    final base = name.trim();
+    final years = RegExp(r'\b(19|20)\d{2}\b').allMatches(base).toList();
+    final candidates = <String>[];
+    if (newStart != null && years.isNotEmpty) {
+      final last = years.last;
+      final newYear = '${newStart.year}';
+      if (last.group(0) != newYear) {
+        candidates.add(base.replaceRange(last.start, last.end, newYear));
+      }
+    }
+    final stripped =
+        base.replaceFirst(RegExp(r'\s*\(Renewed(?: \d+)?\)$'), '');
+    candidates.add('$stripped (Renewed)');
+    for (var i = 2; i <= 6; i++) {
+      candidates.add('$stripped (Renewed $i)');
+    }
+    for (final candidate in candidates) {
+      try {
+        final resp =
+            await _repository.isCompetitionNameAvailable(name: candidate);
+        if (resp.success && resp.data == true) return candidate;
+      } catch (_) {
+        // The name is re-checked on save; try the next candidate.
+      }
+    }
+    return candidates.first;
   }
 
   Future<void> _copyBrochureFromCompetition(String competitionId) async {
@@ -4931,6 +5064,7 @@ class CompetitionController extends GetxController {
 
     _draftCaptureSuspended = false;
     _clearDraftTextFields();
+    _clearRenewalSource();
 
     // Clear text controllers first
     competitionNameController.clear();

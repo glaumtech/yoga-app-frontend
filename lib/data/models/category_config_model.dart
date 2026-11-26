@@ -11,6 +11,10 @@ class CompetitionCategoryConfigModel {
   String mode;
   /// COUNT | VIDEO | empty when unset (online challenge type).
   String submissionType;
+  /// DAILY | SINGLE — only used when [submissionType] is VIDEO.
+  String videoUploadMode;
+  /// SINGLE mode: how many times a participant may upload.
+  int? maxVideoUploads;
   bool configured;
   String? summary;
 
@@ -102,6 +106,8 @@ class CompetitionCategoryConfigModel {
     this.format = 'ASANAS',
     this.mode = 'OFFLINE',
     this.submissionType = '',
+    this.videoUploadMode = 'DAILY',
+    this.maxVideoUploads,
     this.configured = false,
     this.summary,
     this.stageNaming = 'alphabet',
@@ -267,6 +273,8 @@ class CompetitionCategoryConfigModel {
     selectedGroups = <String>['LKG', 'UKG', 'I', 'II', 'III', 'IV', 'V'];
     stageAllotment = <String, List<String>>{};
     submissionType = '';
+    videoUploadMode = 'DAILY';
+    maxVideoUploads = null;
     participantsPerStage = 5;
     minimumMarks = 1;
     maximumMarks = 10;
@@ -338,6 +346,19 @@ class CompetitionCategoryConfigModel {
   bool get isCountSubmission => submissionTypeNormalized == 'COUNT';
   bool get isVideoSubmission => submissionTypeNormalized == 'VIDEO';
   bool get hasSubmissionType => isCountSubmission || isVideoSubmission;
+  bool get isSingleVideoUpload =>
+      isVideoSubmission && videoUploadMode.trim().toUpperCase() == 'SINGLE';
+  bool get isDailyVideoUpload => isVideoSubmission && !isSingleVideoUpload;
+
+  /// Short label such as "Count", "Daily video" or "Single video (5 uploads)".
+  String get submissionTypeLabel {
+    if (isCountSubmission) return 'Count';
+    if (!isVideoSubmission) return '';
+    if (!isSingleVideoUpload) return 'Daily video';
+    final limit = maxVideoUploads;
+    if (limit == null) return 'Single video';
+    return 'Single video ($limit ${limit == 1 ? 'upload' : 'uploads'})';
+  }
 
   bool get isGradingScoring => scoringMethodNormalized == 'GRADING';
 
@@ -626,6 +647,14 @@ class CompetitionCategoryConfigModel {
         final raw = (json['submissionType'] ?? '').toString().trim().toUpperCase();
         return raw == 'COUNT' || raw == 'VIDEO' ? raw : '';
       }(),
+      videoUploadMode:
+          (json['videoUploadMode'] ?? '').toString().trim().toUpperCase() ==
+                  'SINGLE'
+              ? 'SINGLE'
+              : 'DAILY',
+      maxVideoUploads: json['maxVideoUploads'] is int
+          ? json['maxVideoUploads'] as int
+          : int.tryParse(json['maxVideoUploads']?.toString() ?? ''),
       configured: json['configured'] == true,
       summary: json['summary']?.toString(),
       stageNaming: (json['stageNaming'] ?? 'alphabet').toString(),
@@ -757,6 +786,9 @@ class CompetitionCategoryConfigModel {
       'mode': mode.trim().toUpperCase() == 'ONLINE' ? 'ONLINE' : 'OFFLINE',
       if (submissionTypeNormalized.isNotEmpty)
         'submissionType': submissionTypeNormalized,
+      if (isVideoSubmission) 'videoUploadMode': isSingleVideoUpload ? 'SINGLE' : 'DAILY',
+      if (isSingleVideoUpload && maxVideoUploads != null)
+        'maxVideoUploads': maxVideoUploads,
       'configured': configured,
       'summary': displaySummary,
       'stageNaming': stageNaming,

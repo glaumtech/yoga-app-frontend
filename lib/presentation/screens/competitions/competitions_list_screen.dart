@@ -737,6 +737,21 @@ class CompetitionsListScreen extends StatelessWidget {
           constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
           visualDensity: VisualDensity.compact,
         ),
+        if (!DateTime.now().isBefore(competition.eventEndDateTime))
+          IconButton(
+            icon: Icon(
+              Icons.autorenew,
+              size: 18,
+              color: AppTheme.primaryColor,
+            ),
+            onPressed: () async {
+              await controller.renewCompetition(context, competition);
+            },
+            tooltip: 'Renew',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            visualDensity: VisualDensity.compact,
+          ),
         IconButton(
           icon: Icon(Icons.edit, size: 18, color: AppTheme.primaryColor),
           onPressed: () async {

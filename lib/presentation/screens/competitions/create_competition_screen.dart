@@ -309,6 +309,7 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildCompetitionFormHeader(controller, isMobile, isTablet),
+                _buildRenewalBanner(controller),
 
                 // Left: all form fields | Right: brochure + registration QR (desktop/tablet)
                 if (isMobile)
@@ -632,6 +633,49 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  /// Shown while the Create form holds a renewal of an existing competition.
+  Widget _buildRenewalBanner(CompetitionController controller) {
+    return Obx(() {
+      final sourceName = controller.renewingFromCompetitionName.value;
+      if (controller.renewingFromCompetitionId.value == null ||
+          controller.isEditMode.value ||
+          controller.isViewMode.value) {
+        return const SizedBox.shrink();
+      }
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12, bottom: 4),
+        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+        decoration: BoxDecoration(
+          color: AppTheme.primaryColor.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: AppTheme.primaryColor.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.autorenew, color: AppTheme.primaryColor, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Renewing "$sourceName". All details, categories and '
+                'configurations were copied and the dates moved forward. '
+                'Review them, then save to create the new competition.',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Save as a plain copy instead',
+              onPressed: controller.cancelRenewal,
+              icon: const Icon(Icons.close, size: 18),
             ),
           ],
         ),
@@ -1407,7 +1451,7 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
                                 icon: cat.isVideoSubmission
                                     ? Icons.videocam_outlined
                                     : Icons.numbers_rounded,
-                                label: cat.isVideoSubmission ? 'Video' : 'Count',
+                                label: cat.submissionTypeLabel,
                                 background: cat.isVideoSubmission
                                     ? const Color(0xFFFEF3C7)
                                     : const Color(0xFFECFDF5),

@@ -771,6 +771,10 @@ class _UploadPanel extends StatelessWidget {
                       color: _ArenaTheme.text,
                     ),
                   ),
+                  if (mode == ParticipantVideoController.modeVideo) ...[
+                    const SizedBox(height: 12),
+                    _VideoUploadRuleBanner(controller: controller),
+                  ],
                   if (mode == ParticipantVideoController.modeCount) ...[
                     const SizedBox(height: 8),
                     Wrap(
@@ -1431,21 +1435,25 @@ class _DateLogDialog extends StatelessWidget {
                                 color: _ArenaTheme.text,
                               ),
                             ),
-                            const SizedBox(height: 16),
-                            _ModeToggle(
-                              useFileUpload: showFile,
-                              isMobile: isMobile,
-                              onSelectUrl: controller.showUrlOption,
-                              onSelectFile: controller.showFileOption,
-                            ),
-                            const SizedBox(height: 20),
-                            if (showFile)
-                              _FileForm(controller: controller)
-                            else
-                              _UrlForm(
-                                controller: controller,
-                                hasSavedUrl: hasUrl,
+                            const SizedBox(height: 12),
+                            _VideoUploadRuleBanner(controller: controller),
+                            if (!controller.videoUploadLimitReached) ...[
+                              const SizedBox(height: 16),
+                              _ModeToggle(
+                                useFileUpload: showFile,
+                                isMobile: isMobile,
+                                onSelectUrl: controller.showUrlOption,
+                                onSelectFile: controller.showFileOption,
                               ),
+                              const SizedBox(height: 20),
+                              if (showFile)
+                                _FileForm(controller: controller)
+                              else
+                                _UrlForm(
+                                  controller: controller,
+                                  hasSavedUrl: hasUrl,
+                                ),
+                            ],
                           ],
                         ),
                     ],
@@ -1456,6 +1464,40 @@ class _DateLogDialog extends StatelessWidget {
           );
         }),
       ),
+    );
+  }
+}
+
+/// Daily / Single video rule for the participant; turns into a warning once the
+/// Single-video upload limit is used up.
+class _VideoUploadRuleBanner extends StatelessWidget {
+  final ParticipantVideoController controller;
+
+  const _VideoUploadRuleBanner({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final message = controller.videoUploadRuleMessage;
+    if (message.isEmpty) return const SizedBox.shrink();
+    if (controller.videoUploadLimitReached) {
+      return _Banner(
+        color: const Color(0xFF422006),
+        border: const Color(0xFFFBBF24),
+        icon: Icons.block_outlined,
+        iconColor: const Color(0xFFFBBF24),
+        text: message,
+        textColor: const Color(0xFFFDE68A),
+      );
+    }
+    return _Banner(
+      color: const Color(0xFF0F172A),
+      border: AppTheme.primaryColor.withValues(alpha: 0.45),
+      icon: controller.isSingleVideo
+          ? Icons.video_file_outlined
+          : Icons.calendar_month_outlined,
+      iconColor: AppTheme.primaryColor,
+      text: message,
+      textColor: _ArenaTheme.text,
     );
   }
 }

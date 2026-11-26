@@ -1,14 +1,21 @@
 part of 'bulk_registration_screen.dart';
 
-Future<void> _showBulkImportDialog(BuildContext context) {
+Future<void> _showBulkImportDialog(
+  BuildContext context, {
+  bool lockCompetition = false,
+}) {
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => const _BulkRegistrationImportDialog(),
+    builder: (dialogContext) =>
+        _BulkRegistrationImportDialog(lockCompetition: lockCompetition),
   );
 }
 
 class _BulkRegistrationImportDialog extends StatefulWidget {
-  const _BulkRegistrationImportDialog();
+  const _BulkRegistrationImportDialog({this.lockCompetition = false});
+
+  /// Public registration page: only the page's competition is offered.
+  final bool lockCompetition;
 
   @override
   State<_BulkRegistrationImportDialog> createState() =>
@@ -92,9 +99,10 @@ class _BulkRegistrationImportDialogState
               const SizedBox(height: 16),
               _fieldLabel('COMPETITION'),
               DropdownButtonFormField<String>(
-                value: _competitionController.competitions.any(
-                  (item) => item.id == _competitionId,
-                )
+                value:
+                    _competitionController.competitions.any(
+                      (item) => item.id == _competitionId,
+                    )
                     ? _competitionId
                     : null,
                 isExpanded: true,
@@ -105,6 +113,10 @@ class _BulkRegistrationImportDialogState
                 ),
                 items: _competitionController.competitions
                     .where((item) => item.id != null && item.id!.isNotEmpty)
+                    .where(
+                      (item) =>
+                          !widget.lockCompetition || item.id == _competitionId,
+                    )
                     .map(
                       (item) => DropdownMenuItem<String>(
                         value: item.id,
@@ -115,13 +127,15 @@ class _BulkRegistrationImportDialogState
                       ),
                     )
                     .toList(),
-                onChanged: (value) {
-                  if (value == null || value == _competitionId) return;
-                  setState(() {
-                    _competitionId = value;
-                    _formError = null;
-                  });
-                },
+                onChanged: widget.lockCompetition
+                    ? null
+                    : (value) {
+                        if (value == null || value == _competitionId) return;
+                        setState(() {
+                          _competitionId = value;
+                          _formError = null;
+                        });
+                      },
               ),
               if (_formError != null) ...[
                 const SizedBox(height: 10),

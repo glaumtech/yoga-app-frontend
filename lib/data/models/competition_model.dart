@@ -61,6 +61,10 @@ class CompetitionModel {
   /// is the Drive chosen in "Connect Google Drive" (folder created on save).
   final int? googleDriveConnectionId;
 
+  /// Id of the competition this one was renewed from (null when created from
+  /// scratch). Sent on create to link a renewal to its source.
+  final int? renewedFromCompetitionId;
+
   /// ACTIVE, REAUTH_REQUIRED, DISCONNECTED, LEGACY or null.
   final String? googleDriveConnectionStatus;
 
@@ -118,6 +122,7 @@ class CompetitionModel {
     this.googleDriveServiceAccountEmail,
     this.googleDriveConfigured = false,
     this.googleDriveConnectionId,
+    this.renewedFromCompetitionId,
     this.googleDriveConnectionStatus,
     this.googleDriveAccountEmail,
     this.categoryConfigs,
@@ -497,6 +502,8 @@ class CompetitionModel {
       googleDriveConfigured: parseBool(json['googleDriveConfigured']),
       googleDriveConnectionId:
           int.tryParse('${json['googleDriveConnectionId'] ?? ''}'),
+      renewedFromCompetitionId:
+          int.tryParse('${json['renewedFromCompetitionId'] ?? ''}'),
       googleDriveConnectionStatus:
           json['googleDriveConnectionStatus']?.toString(),
       googleDriveAccountEmail: json['googleDriveAccountEmail']?.toString(),
@@ -593,6 +600,8 @@ class CompetitionModel {
       // creates the competition folder in it and assigns it on save.
       if (googleDriveConnectionId != null)
         'googleDriveConnectionId': googleDriveConnectionId,
+      if (renewedFromCompetitionId != null)
+        'renewedFromCompetitionId': renewedFromCompetitionId,
       if (categoryConfigs != null && categoryConfigs!.isNotEmpty)
         'categoryConfigs':
             categoryConfigs!.map((c) => c.toJson()).toList(),
@@ -660,6 +669,7 @@ class CompetitionModel {
     String? googleDriveServiceAccountEmail,
     bool? googleDriveConfigured,
     int? googleDriveConnectionId,
+    int? renewedFromCompetitionId,
     String? googleDriveConnectionStatus,
     String? googleDriveAccountEmail,
     List<CompetitionCategoryConfigModel>? categoryConfigs,
@@ -716,6 +726,8 @@ class CompetitionModel {
           googleDriveConfigured ?? this.googleDriveConfigured,
       googleDriveConnectionId:
           googleDriveConnectionId ?? this.googleDriveConnectionId,
+      renewedFromCompetitionId:
+          renewedFromCompetitionId ?? this.renewedFromCompetitionId,
       googleDriveConnectionStatus:
           googleDriveConnectionStatus ?? this.googleDriveConnectionStatus,
       googleDriveAccountEmail:

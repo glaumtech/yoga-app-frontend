@@ -154,6 +154,10 @@ class EndPoints {
   static String competitionNameAvailable = '/competition/name-available';
   static String competitionUpdate(String id) => '/competition/$id';
   static String competitionById(String id) => '/competition/$id';
+  static String competitionRenewalReminders =
+      '/competition/renewal-reminders';
+  static String competitionRenewalReminderDismiss(String id) =>
+      '/competition/$id/renewal-reminder/dismiss';
   static String competitionCategoryConfig(String id) =>
       '/competition/$id/category-config';
   static String competitionTieBreakerGroups(String id, String categoryId) =>

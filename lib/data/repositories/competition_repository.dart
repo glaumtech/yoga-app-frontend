@@ -1114,6 +1114,61 @@ class CompetitionRepository {
     }
   }
 
+  /// GET /competition/renewal-reminders — competitions whose event end date
+  /// is near or has passed and that have not been renewed or dismissed.
+  Future<ApiResponse<List<Map<String, dynamic>>>> getRenewalReminders() async {
+    try {
+      final response = await _apiService.getResponse<dynamic>(
+        url: EndPoints.competitionRenewalReminders,
+        apiType: APIType.aGet,
+        fromJson: (json) => json,
+      );
+      if (!response.success) {
+        return ApiResponse(
+          success: false,
+          message: response.message ?? 'Failed to load renewal reminders',
+          statusCode: response.statusCode,
+        );
+      }
+      var raw = response.data;
+      if (raw is Map && raw['data'] is List) raw = raw['data'];
+      final items = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      return ApiResponse(success: true, data: items);
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Error loading renewal reminders: ${e.toString()}',
+      );
+    }
+  }
+
+  /// POST /competition/{id}/renewal-reminder/dismiss — organizer chose "No".
+  Future<ApiResponse<void>> dismissRenewalReminder(int competitionId) async {
+    try {
+      final response = await _apiService.getResponse<dynamic>(
+        url: EndPoints.competitionRenewalReminderDismiss('$competitionId'),
+        apiType: APIType.aPost,
+        body: const <String, dynamic>{},
+        fromJson: (json) => json,
+      );
+      return ApiResponse(
+        success: response.success,
+        message: response.message,
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Error dismissing renewal reminder: ${e.toString()}',
+      );
+    }
+  }
+
   /// GET /competition/{id}/categories/{categoryId}/upgrade/preview
   Future<ApiResponse<Map<String, dynamic>>> previewCategoryUpgrade({
     required int competitionId,

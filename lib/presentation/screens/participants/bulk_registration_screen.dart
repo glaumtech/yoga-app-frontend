@@ -14,6 +14,7 @@ import '../../widgets/payment_inr_only_notice.dart';
 import '../../widgets/location/state_search_field.dart';
 import '../../widgets/location/district_search_field.dart';
 import '../../widgets/institution/institution_name_autocomplete_field.dart';
+import '../../widgets/registration_terms_section.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../widgets/pinned_scroll_views.dart';
 import '../../../core/utils/permission_store.dart';
@@ -29,7 +30,19 @@ import 'bulk_registration_template.dart';
 part 'bulk_registration_import_dialog.dart';
 
 class BulkRegistrationScreen extends StatelessWidget {
-  const BulkRegistrationScreen({super.key});
+  const BulkRegistrationScreen({
+    super.key,
+    this.showCompetitionDropdown = true,
+    this.embeddedInLandingPage = false,
+  });
+
+  /// When false (public registration link), the competition is fixed to
+  /// [ParticipantController.selectedEventId] and the selector is hidden.
+  final bool showCompetitionDropdown;
+
+  /// Public registration page: no card / inner scroll view, no org-scoped
+  /// competition list, and the terms & conditions must be accepted.
+  final bool embeddedInLandingPage;
 
   static const double _kBulkTableFieldHeight = 48;
 
@@ -49,14 +62,18 @@ class BulkRegistrationScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final participantController = Get.find<ParticipantController>();
-    final competitionController = Get.put(CompetitionController());
+    final competitionController = Get.isRegistered<CompetitionController>()
+        ? Get.find<CompetitionController>()
+        : Get.put(CompetitionController());
 
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 600;
     final isTablet = screenWidth >= 600 && screenWidth < 1024;
 
-    // Load branch/org-scoped competitions for the dropdown.
-    if (!competitionController.isLoadingHomeCompetitions.value &&
+    // Load branch/org-scoped competitions for the dropdown. Skipped on the
+    // public page: it would replace the competition loaded by registration code.
+    if (showCompetitionDropdown &&
+        !competitionController.isLoadingHomeCompetitions.value &&
         !competitionController.isLoading.value) {
       competitionController.ensureRegistrationCompetitionChoicesLoaded();
     }
@@ -70,50 +87,53 @@ class BulkRegistrationScreen extends StatelessWidget {
       }
     });
 
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildBulkTitle(context, isMobile, isTablet, screenWidth),
+
+        // Common Fields Section
+        _buildCommonFieldsSection(
+          context,
+          participantController,
+          competitionController,
+          isMobile,
+          isTablet,
+        ),
+        SizedBox(height: isMobile ? 24 : 32),
+
+        // Participants Table
+        _buildParticipantsTable(
+          context,
+          participantController,
+          competitionController,
+          isMobile,
+          isTablet,
+        ),
+        SizedBox(height: isMobile ? 24 : 32),
+      ],
+    );
+
+    final form = Form(
+      key: participantController.formKey,
+      // Per-field `autovalidateMode` — Form-level `onUserInteraction` validates all fields.
+      autovalidateMode: AutovalidateMode.disabled,
+      // Embedded: avoid a nested scroll view / LayoutBuilder, which remounts
+      // Form GlobalKeys on Flutter web (same as the single registration form).
+      child: embeddedInLandingPage
+          ? content
+          : PinnedVerticalScrollView(child: content),
+    );
+
+    if (embeddedInLandingPage) return form;
+
     return Card(
       elevation: 4,
-      margin: EdgeInsets.symmetric(horizontal: isMobile ? 0 : 0),
+      margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: EdgeInsets.all(isMobile ? 12 : (isTablet ? 20 : 24)),
-        child: Form(
-          key: participantController.formKey,
-          // Per-field `autovalidateMode` — Form-level `onUserInteraction` validates all fields.
-          autovalidateMode: AutovalidateMode.disabled,
-          child: PinnedVerticalScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildBulkTitle(
-                  context,
-                  isMobile,
-                  isTablet,
-                  screenWidth,
-                ),
-
-                // Common Fields Section
-                _buildCommonFieldsSection(
-                  context,
-                  participantController,
-                  competitionController,
-                  isMobile,
-                  isTablet,
-                ),
-                SizedBox(height: isMobile ? 24 : 32),
-
-                // Participants Table
-                _buildParticipantsTable(
-                  context,
-                  participantController,
-                  competitionController,
-                  isMobile,
-                  isTablet,
-                ),
-                SizedBox(height: isMobile ? 24 : 32),
-              ],
-            ),
-          ),
-        ),
+        child: form,
       ),
     );
   }
@@ -125,7 +145,10 @@ class BulkRegistrationScreen extends StatelessWidget {
     double screenWidth,
   ) {
     final importButton = OutlinedButton.icon(
-      onPressed: () => _showBulkImportDialog(context),
+      onPressed: () => _showBulkImportDialog(
+        context,
+        lockCompetition: !showCompetitionDropdown,
+      ),
       icon: const Icon(Icons.file_upload_outlined, size: 18),
       label: const Text('Import'),
       style: OutlinedButton.styleFrom(
@@ -138,6 +161,25 @@ class BulkRegistrationScreen extends StatelessWidget {
       isMobile: isMobile,
       isTablet: isTablet,
     );
+    if (embeddedInLandingPage) {
+      // The landing page already shows a section title.
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Register several participants together. Import the Excel '
+                'template or fill the table, then add each photo.',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+            ),
+            const SizedBox(width: 12),
+            importButton,
+          ],
+        ),
+      );
+    }
     if (screenWidth < 800) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,14 +275,16 @@ class BulkRegistrationScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildCompetitionField(
-          context,
-          controller,
-          competitionController,
-          isMobile,
-          isTablet,
-        ),
-        SizedBox(height: isMobile ? 20 : 24),
+        if (showCompetitionDropdown) ...[
+          _buildCompetitionField(
+            context,
+            controller,
+            competitionController,
+            isMobile,
+            isTablet,
+          ),
+          SizedBox(height: isMobile ? 20 : 24),
+        ],
         _buildRegistrationTypeField(context, controller, isMobile, isTablet),
         Obx(() {
           final institutional = controller.isInstitutionalRegistrationCategory;
@@ -533,7 +577,8 @@ class BulkRegistrationScreen extends StatelessWidget {
             counterText: '',
           ),
           validator: (value) {
-            final requiredField = controller.isInstitutionalRegistrationCategory;
+            final requiredField =
+                controller.isInstitutionalRegistrationCategory;
             final cell = value?.trim() ?? '';
             if (cell.isEmpty) {
               return requiredField ? 'Yoga teacher cell is required' : null;
@@ -845,10 +890,7 @@ class BulkRegistrationScreen extends StatelessWidget {
         isExpanded: true,
         style: const TextStyle(fontSize: 12, color: Colors.black),
         decoration: isMobile
-            ? const InputDecoration(
-                border: OutlineInputBorder(),
-                isDense: true,
-              )
+            ? const InputDecoration(border: OutlineInputBorder(), isDense: true)
             : BulkRegistrationScreen._bulkTableFieldDecoration(
                 hintText: 'Select',
               ),
@@ -868,7 +910,8 @@ class BulkRegistrationScreen extends StatelessWidget {
             : (value) {
                 final option = RegistrationCategoryOption.tryParse(value);
                 if (option == null) return;
-                final changed = option.categoryName != row.category.value ||
+                final changed =
+                    option.categoryName != row.category.value ||
                     option.mode != row.categoryMode.value;
                 row.category.value = option.categoryName;
                 row.categoryMode.value = option.mode;
@@ -973,6 +1016,14 @@ class BulkRegistrationScreen extends StatelessWidget {
             ],
           ),
         ),
+        if (embeddedInLandingPage) ...[
+          const SizedBox(height: 20),
+          RegistrationTermsSection(
+            key: controller.termsFieldKey,
+            controller: controller,
+            isMobile: isMobile,
+          ),
+        ],
         // Register current row and prepare next entry
         Padding(
           padding: const EdgeInsets.only(top: 12),
@@ -1001,6 +1052,7 @@ class BulkRegistrationScreen extends StatelessWidget {
                             controller.errorMessage.value = '';
                             await controller.registerCurrentBulkParticipant(
                               competitionController: competitionController,
+                              requireTerms: embeddedInLandingPage,
                             );
                           },
                           icon: const Icon(Icons.how_to_reg_outlined),
@@ -1047,8 +1099,11 @@ class BulkRegistrationScreen extends StatelessWidget {
                 if (controller.bulkPendingPaymentIds.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   ElevatedButton.icon(
-                    onPressed: controller.registrationPaymentController
-                            .isPaymentInProgress.value
+                    onPressed:
+                        controller
+                            .registrationPaymentController
+                            .isPaymentInProgress
+                            .value
                         ? null
                         : () => controller.retryBulkPendingPayment(),
                     icon: const Icon(Icons.payment, size: 18),
@@ -1099,9 +1154,14 @@ class BulkRegistrationScreen extends StatelessWidget {
         );
         if (line != null) lines.add(line);
       }
-      final total = lines.fold<double>(0, (sum, line) => sum + line.paidPayable);
+      final total = lines.fold<double>(
+        0,
+        (sum, line) => sum + line.paidPayable,
+      );
       final saved = lines.fold<double>(0, (sum, line) => sum + line.saved);
-      final paidGroups = _groupFeeAmounts(lines.map((line) => line.paidPayable));
+      final paidGroups = _groupFeeAmounts(
+        lines.map((line) => line.paidPayable),
+      );
       final savedByOffer = <String, List<_BulkFeeLine>>{};
       for (final line in lines) {
         if (line.saved <= 0.009) continue;
@@ -1186,8 +1246,7 @@ class BulkRegistrationScreen extends StatelessWidget {
               ),
               const PaymentOnlineModeNotice(margin: EdgeInsets.only(top: 4)),
               const PaymentPrePayNotes(margin: EdgeInsets.only(top: 8)),
-            ]
-            else
+            ] else
               Row(
                 children: [
                   Expanded(
@@ -1324,17 +1383,16 @@ class BulkRegistrationScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 _buildMobileField(
                   'SEX',
-                  Obx(
-                    () {
-                      final options = _sexOptionsForRow(
-                        controller,
-                        competitionController,
-                        row,
-                      );
-                      final selected = options.contains(row.gender.value)
-                          ? row.gender.value
-                          : null;
-                      return DropdownButtonFormField<String>(
+                  Obx(() {
+                    final options = _sexOptionsForRow(
+                      controller,
+                      competitionController,
+                      row,
+                    );
+                    final selected = options.contains(row.gender.value)
+                        ? row.gender.value
+                        : null;
+                    return DropdownButtonFormField<String>(
                       value: selected,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
@@ -1353,9 +1411,8 @@ class BulkRegistrationScreen extends StatelessWidget {
                                 row.gender.value = value;
                               }
                             },
-                      );
-                    },
-                  ),
+                    );
+                  }),
                 ),
                 const SizedBox(height: 12),
                 _buildMobileField(
@@ -1472,17 +1529,16 @@ class BulkRegistrationScreen extends StatelessWidget {
             Expanded(
               child: SizedBox(
                 height: _kBulkTableFieldHeight,
-                child: Obx(
-                  () {
-                    final options = _sexOptionsForRow(
-                      controller,
-                      competitionController,
-                      row,
-                    );
-                    final selected = options.contains(row.gender.value)
-                        ? row.gender.value
-                        : null;
-                    return DropdownButtonFormField<String>(
+                child: Obx(() {
+                  final options = _sexOptionsForRow(
+                    controller,
+                    competitionController,
+                    row,
+                  );
+                  final selected = options.contains(row.gender.value)
+                      ? row.gender.value
+                      : null;
+                  return DropdownButtonFormField<String>(
                     value: selected,
                     isExpanded: true,
                     style: const TextStyle(fontSize: 12, color: Colors.black),
@@ -1503,9 +1559,8 @@ class BulkRegistrationScreen extends StatelessWidget {
                               row.gender.value = value;
                             }
                           },
-                    );
-                  },
-                ),
+                  );
+                }),
               ),
             ),
             const SizedBox(width: 8),

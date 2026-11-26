@@ -9,6 +9,7 @@ import '../../../routes/app_routes.dart';
 import '../controllers/user_management_controller.dart';
 import 'admin_sidebar.dart';
 import 'amount_request_notification_button.dart';
+import 'competition_renewal_reminder_button.dart';
 import 'change_password_dialog.dart';
 
 /// Layout wrapper for admin screens with persistent sidebar
@@ -127,6 +128,7 @@ class AdminSidebarLayout extends StatelessWidget {
                               return Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  const CompetitionRenewalReminderButton(),
                                   const AmountRequestNotificationButton(),
                                   if (!isPhoneNarrow)
                                     ConstrainedBox(

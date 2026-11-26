@@ -192,6 +192,50 @@ class ParticipantVideoController extends GetxController {
     return 'E-certificate download opens after results are published.';
   }
 
+  bool get isSingleVideo => session.value?.isSingleVideo == true;
+
+  bool get videoUploadLimitReached =>
+      session.value?.videoUploadLimitReached == true;
+
+  /// Explains the Daily / Single video rule to the participant ('' for Count).
+  String get videoUploadRuleMessage {
+    final current = session.value;
+    if (current == null || activeMode != modeVideo) return '';
+    if (!current.isSingleVideo) {
+      return 'This is a daily video competition. You can save one video per day. '
+          'If you upload again on the same day, only your latest video is kept.';
+    }
+    final limit = current.maxVideoUploads;
+    if (limit == null) {
+      return 'This competition accepts one video. Each new upload replaces your previous video.';
+    }
+    if (current.videoUploadLimitReached) {
+      return videoUploadLimitMessage;
+    }
+    final used = current.videoUploadsUsed;
+    final left = current.videoUploadsRemaining ?? 0;
+    return 'This competition accepts one video. You can upload up to $limit '
+        '${limit == 1 ? 'time' : 'times'}, and each new upload replaces your previous video. '
+        'Uploads used: $used of $limit ($left left).';
+  }
+
+  String get videoUploadLimitMessage {
+    final limit = session.value?.maxVideoUploads ?? 0;
+    return 'You have used all $limit ${limit == 1 ? 'upload' : 'uploads'} allowed for this '
+        'competition. Your last uploaded video is your final submission.';
+  }
+
+  String _videoSavedMessage(String base) {
+    final current = session.value;
+    final limit = current?.maxVideoUploads;
+    if (current == null || !current.isSingleVideo || limit == null) return base;
+    final left = current.videoUploadsRemaining ?? 0;
+    if (left == 0) {
+      return '$base That was your last upload. This video is your final submission.';
+    }
+    return '$base $left of $limit ${left == 1 ? 'upload' : 'uploads'} left.';
+  }
+
   /// Server-supplied explanation shown before the participant wastes an upload.
   String get uploadBlockedReason {
     if (canUploadFile) return '';
@@ -939,6 +983,10 @@ class ParticipantVideoController extends GetxController {
           'Your challenge duration has ended. Renew to continue this challenge.';
       return false;
     }
+    if (videoUploadLimitReached) {
+      errorMessage.value = videoUploadLimitMessage;
+      return false;
+    }
     isSavingUrl.value = true;
     errorMessage.value = '';
     successMessage.value = '';
@@ -951,7 +999,7 @@ class ParticipantVideoController extends GetxController {
         isChangingMode.value = false;
         chosenMode.value = modeVideo;
         _applySession(response.data!);
-        successMessage.value = 'Video URL saved.';
+        successMessage.value = _videoSavedMessage('Video URL saved.');
         useFileUpload.value = false;
         return true;
       }
@@ -1052,6 +1100,10 @@ class ParticipantVideoController extends GetxController {
       errorMessage.value = uploadBlockedReason;
       return false;
     }
+    if (videoUploadLimitReached) {
+      errorMessage.value = videoUploadLimitMessage;
+      return false;
+    }
 
     errorMessage.value = '';
     successMessage.value = '';
@@ -1074,7 +1126,7 @@ class ParticipantVideoController extends GetxController {
         isChangingMode.value = false;
         chosenMode.value = modeVideo;
         _applySession(response.data!);
-        successMessage.value = 'Video uploaded successfully.';
+        successMessage.value = _videoSavedMessage('Video uploaded successfully.');
         useFileUpload.value = true;
         pickedFileBytes.value = null;
         return true;
