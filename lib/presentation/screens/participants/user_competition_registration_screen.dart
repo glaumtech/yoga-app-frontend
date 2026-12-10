@@ -13,18 +13,24 @@ import '../../controllers/auth_controller.dart';
 import '../../controllers/user_management_controller.dart';
 import '../../widgets/footer_section.dart';
 import '../../widgets/registration_success_panel.dart';
-import '../../widgets/pinned_scroll_views.dart';
+import '../../widgets/toggle_button_group.dart';
 import '../home/home_landing_sections.dart';
+import 'bulk_registration_screen.dart';
 import 'participant_registration_form_screen.dart';
 import 'registration_event_landing.dart';
 
 /// Public registration screen styled like an event landing page.
+/// Opened via opaque [registrationCode] (not sequential competition id).
 class UserCompetitionRegistrationScreen extends StatefulWidget {
-  final String competitionId;
+  final String registrationCode;
+
+  /// When set, loads this registration into the form for public edit.
+  final String? editRegistrationId;
 
   const UserCompetitionRegistrationScreen({
     super.key,
-    required this.competitionId,
+    required this.registrationCode,
+    this.editRegistrationId,
   });
 
   @override
@@ -40,29 +46,114 @@ class _UserCompetitionRegistrationScreenState
   static const double _bannerAspectRatio = 16 / 9;
   static const double _sidebarWidth = 320;
 
+  bool _isResolving = true;
+  bool _resolveFailed = false;
+  bool _registrationSaved = false;
+  String? _resolvedCompetitionId;
+  HomeCompetitionModel? _competition;
+  CompetitionModel? _fullCompetition;
+  Worker? _registrationSavedWorker;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final competitionController = Get.isRegistered<CompetitionController>()
-          ? Get.find<CompetitionController>()
-          : Get.put(CompetitionController());
-      final participantController = Get.isRegistered<ParticipantController>()
-          ? Get.find<ParticipantController>()
-          : Get.put(ParticipantController());
-
-      participantController.clearRegistrationConfirmation();
-      participantController.selectedEventId.value = widget.competitionId;
-
-      if (competitionController.homeCompetitions.isEmpty &&
-          !competitionController.isLoadingHomeCompetitions.value) {
-        await competitionController.ensureHomeCompetitionsLoaded();
-      }
-      await competitionController.loadOnDemandContext();
-      await competitionController.ensureCompetitionLoadedForRegistration(
-        widget.competitionId,
-      );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _resolveRegistrationLink();
     });
+  }
+
+  @override
+  void dispose() {
+    _registrationSavedWorker?.dispose();
+    _registrationSavedWorker = null;
+    // The controller is shared with the admin screens; leave it in single mode.
+    if (Get.isRegistered<ParticipantController>()) {
+      final controller = Get.find<ParticipantController>();
+      if (controller.isBulkMode.value) {
+        controller.resetBulkRegistrationForm();
+        controller.isBulkMode.value = false;
+      }
+    }
+    super.dispose();
+  }
+
+  Future<void> _resolveRegistrationLink() async {
+    final competitionController = Get.isRegistered<CompetitionController>()
+        ? Get.find<CompetitionController>()
+        : Get.put(CompetitionController());
+    final participantController = Get.isRegistered<ParticipantController>()
+        ? Get.find<ParticipantController>()
+        : Get.put(ParticipantController());
+
+    participantController.clearRegistrationConfirmation();
+    participantController.isBulkMode.value = false;
+    _registrationSavedWorker?.dispose();
+    _registrationSavedWorker = ever<bool>(
+      participantController.registrationSaved,
+      (saved) {
+        if (!mounted) return;
+        setState(() => _registrationSaved = saved);
+      },
+    );
+
+    if (competitionController.homeCompetitions.isEmpty &&
+        !competitionController.isLoadingHomeCompetitions.value) {
+      await competitionController.ensureHomeCompetitionsLoaded();
+    }
+    await competitionController.loadOnDemandContext();
+
+    final resolvedId = await competitionController
+        .ensureCompetitionLoadedForRegistrationCode(widget.registrationCode);
+
+    if (!mounted) return;
+
+    if (resolvedId == null || resolvedId.isEmpty) {
+      setState(() {
+        _isResolving = false;
+        _resolveFailed = true;
+        _resolvedCompetitionId = null;
+        _competition = null;
+        _fullCompetition = null;
+      });
+      return;
+    }
+
+    participantController.selectedEventId.value = resolvedId;
+
+    final editId = widget.editRegistrationId?.trim();
+    if (editId != null && editId.isNotEmpty) {
+      participantController.clearRegistrationConfirmation();
+      await participantController.fetchParticipantById(editId);
+    } else if (participantController.isEditMode ||
+        participantController.isViewMode.value) {
+      // Fresh registration link should not keep a prior edit/view session.
+      participantController.resetForm();
+    }
+
+    final code = widget.registrationCode.trim();
+    final competition = competitionController.homeCompetitions.firstWhereOrNull(
+      (c) =>
+          (c.registrationCode?.trim() ?? '') == code || c.idStr == resolvedId,
+    );
+    final fullCompetition = competitionController.competitions.firstWhereOrNull(
+      (c) => c.id == resolvedId,
+    );
+
+    setState(() {
+      _isResolving = false;
+      _resolveFailed = competition == null;
+      _resolvedCompetitionId = resolvedId;
+      _competition = competition;
+      _fullCompetition = fullCompetition;
+      _registrationSaved = participantController.registrationSaved.value;
+    });
+
+    if (editId != null && editId.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _scrollToRegistrationForm();
+      });
+    }
   }
 
   void _scrollToRegistrationForm() {
@@ -78,16 +169,18 @@ class _UserCompetitionRegistrationScreenState
 
   @override
   Widget build(BuildContext context) {
-    final competitionController = Get.put(CompetitionController());
+    final competitionController = Get.isRegistered<CompetitionController>()
+        ? Get.find<CompetitionController>()
+        : Get.put(CompetitionController());
     final participantController = Get.isRegistered<ParticipantController>()
         ? Get.find<ParticipantController>()
         : Get.put(ParticipantController());
-    final userController = Get.put(UserManagementController());
+    final userController = Get.isRegistered<UserManagementController>()
+        ? Get.find<UserManagementController>()
+        : Get.put(UserManagementController());
     final authController = Get.isRegistered<AuthController>()
         ? Get.find<AuthController>()
         : Get.put(AuthController());
-
-    competitionController.ensureHomeCompetitionsLoaded();
 
     final width = MediaQuery.sizeOf(context).width;
     final isMobile = width < HomeLayout.mobile;
@@ -112,54 +205,43 @@ class _UserCompetitionRegistrationScreenState
           );
         }),
       ),
-      body: Obx(() {
-        final isLoading =
-            competitionController.isLoadingHomeCompetitions.value &&
-            competitionController.homeCompetitions.isEmpty;
-
-        if (isLoading) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        final competition = competitionController.homeCompetitions
-            .firstWhereOrNull((c) => c.idStr == widget.competitionId);
-        final fullCompetition = competitionController.competitions
-            .firstWhereOrNull((c) => c.id == widget.competitionId);
-
-        return PinnedVerticalScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1280),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(padH, 24, padH, 32),
-                    child: competition == null
-                        ? _buildMissingCompetition(context)
-                        : isMobile
-                        ? _buildMobileContent(
-                            context,
-                            competition,
-                            fullCompetition,
-                            competitionController,
-                            participantController,
-                          )
-                        : _buildDesktopContent(
-                            context,
-                            competition,
-                            fullCompetition,
-                            competitionController,
-                            participantController,
-                          ),
+      body: _isResolving
+          ? const Center(child: CircularProgressIndicator())
+          // SingleChildScrollView avoids LayoutBuilder remount conflicts with
+          // Form GlobalKeys on Flutter web (PinnedVerticalScrollView uses it).
+          : SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1280),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(padH, 24, padH, 32),
+                        child: _resolveFailed || _competition == null
+                            ? _buildMissingCompetition(context)
+                            : isMobile
+                            ? _buildMobileContent(
+                                context,
+                                _competition!,
+                                _fullCompetition,
+                                competitionController,
+                                participantController,
+                              )
+                            : _buildDesktopContent(
+                                context,
+                                _competition!,
+                                _fullCompetition,
+                                competitionController,
+                                participantController,
+                              ),
+                      ),
+                    ),
                   ),
-                ),
+                  const FooterSection(),
+                ],
               ),
-              const FooterSection(),
-            ],
-          ),
-        );
-      }),
+            ),
     );
   }
 
@@ -385,27 +467,88 @@ class _UserCompetitionRegistrationScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RegistrationSectionTitle('Participant Registration'),
-          Obx(() {
-            if (participantController.registrationSaved.value) {
-              return RegistrationSuccessPanel(
-                participantController: participantController,
-                participant:
-                    participantController.lastRegisteredParticipant.value,
-                onRegisterAnother: () {
-                  participantController.clearRegistrationConfirmation();
-                  participantController.resetForm();
-                },
-              );
-            }
-            return ParticipantRegistrationFormScreen(
-              initialCompetitionId: widget.competitionId,
-              showCompetitionDropdown: false,
-              embeddedInLandingPage: true,
-            );
-          }),
+          _buildRegistrationHeader(participantController),
+          if (_registrationSaved)
+            RegistrationSuccessPanel(
+              participantController: participantController,
+              participant:
+                  participantController.lastRegisteredParticipant.value,
+              onRegisterAnother: () {
+                participantController.clearRegistrationConfirmation();
+                participantController.resetForm();
+              },
+            )
+          else
+            Obx(
+              () =>
+                  participantController.isBulkMode.value &&
+                      !participantController.isEditMode
+                  ? BulkRegistrationScreen(
+                      key: ValueKey(
+                        'embedded-bulk-form-${_resolvedCompetitionId ?? ''}',
+                      ),
+                      showCompetitionDropdown: false,
+                      embeddedInLandingPage: true,
+                    )
+                  : ParticipantRegistrationFormScreen(
+                      key: ValueKey(
+                        'embedded-reg-form-${_resolvedCompetitionId ?? ''}',
+                      ),
+                      initialCompetitionId: _resolvedCompetitionId ?? '',
+                      showCompetitionDropdown: false,
+                      embeddedInLandingPage: true,
+                    ),
+            ),
         ],
       ),
     );
+  }
+
+  /// Section title with a Single / Bulk switch (hidden while editing an
+  /// existing registration or showing the success receipt).
+  Widget _buildRegistrationHeader(ParticipantController participantController) {
+    const title = RegistrationSectionTitle('Participant Registration');
+    final editing =
+        (widget.editRegistrationId?.trim().isNotEmpty ?? false) ||
+        participantController.isEditMode ||
+        participantController.isViewMode.value;
+    if (editing || _registrationSaved) return title;
+
+    final toggle = Obx(
+      () => ToggleButtonGroup(
+        options: const [
+          ToggleButtonOption(label: 'SINGLE'),
+          ToggleButtonOption(label: 'BULK'),
+        ],
+        selectedIndex: participantController.isBulkMode.value ? 1 : 0,
+        onTap: (index) => _setBulkMode(participantController, index == 1),
+      ),
+    );
+
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 8,
+      children: [
+        title,
+        Padding(padding: const EdgeInsets.only(bottom: 12), child: toggle),
+      ],
+    );
+  }
+
+  void _setBulkMode(ParticipantController participantController, bool bulk) {
+    if (participantController.isBulkMode.value == bulk) return;
+    participantController.errorMessage.value = '';
+    participantController.termsAccepted.value = false;
+    if (bulk) {
+      participantController.resetBulkRegistrationForm();
+      // Both modes share the competition chosen by this registration link.
+      participantController.selectedEventId.value =
+          _resolvedCompetitionId ?? participantController.selectedEventId.value;
+    } else {
+      participantController.resetForm();
+    }
+    participantController.isBulkMode.value = bulk;
   }
 }

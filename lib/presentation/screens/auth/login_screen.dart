@@ -612,6 +612,29 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 ),
                               ),
+                              const SizedBox(height: 16),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'New organizer?',
+                                    style: TextStyle(color: Colors.grey[700]),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => context.push(
+                                      AppRoutes.registerOrganization,
+                                    ),
+                                    child: Text(
+                                      'Register your organization',
+                                      style: TextStyle(
+                                        color: AppTheme.primaryColor,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                         ),

@@ -83,6 +83,8 @@ class _WizardStepMeta {
   final String short;
 }
 
+enum _FeePanel { online, spot, earlyBird, bulk }
+
 class _CategoryAsanasConfigWizardState
     extends State<CategoryAsanasConfigWizard> {
   static const List<_WizardStepMeta> _offlineSteps = [
@@ -117,8 +119,8 @@ class _CategoryAsanasConfigWizardState
       _WizardStepMeta(_WizardStepId.groups, 'Group Types', 'Groups'),
       _WizardStepMeta(
         _WizardStepId.submissionType,
-        'Daily Count',
-        'Count',
+        'Submission',
+        'Submission',
       ),
       if (_config.isVideoSubmission)
         _WizardStepMeta(_WizardStepId.scoring, 'Scoring', 'Scoring'),
@@ -199,6 +201,7 @@ class _CategoryAsanasConfigWizardState
 
   late CompetitionCategoryConfigModel _config;
   int _currentStep = 1;
+  _FeePanel _selectedFeePanel = _FeePanel.online;
 
   late List<String> _studyOptions;
   late List<String> _ageOptions;
@@ -208,17 +211,27 @@ class _CategoryAsanasConfigWizardState
 
   late TextEditingController _feeController;
   late TextEditingController _spotFeeController;
+  late TextEditingController _earlyBirdFeeController;
+  late TextEditingController _bulkDiscountFeeController;
+  late TextEditingController _bulkDiscountCountController;
   late TextEditingController _minTimeController;
   late TextEditingController _maxTimeController;
   late TextEditingController _stageCountController;
   late TextEditingController _durationDaysController;
   late TextEditingController _howManyTimesController;
+  late TextEditingController _maxVideoUploadsController;
 
   /// When false, Upgrade Top / Upgrade To Category stay hidden and cleared.
   late bool _upgradeEnabled;
 
   late List<CompetitionGradeEntry> _gradeEntries;
   late List<IncreaseCountRangeEntry> _increaseCountEntries;
+
+  /// Challenges may run for at most 120 days (~4 months).
+  static const int _maxChallengeDurationDays = 120;
+
+  /// Inline error shown under "Duration (days)" when > max is typed.
+  String? _durationDaysError;
 
   bool get _readOnly => widget.readOnly;
   bool get _isGradingScoring => _config.isGradingScoring;
@@ -260,6 +273,15 @@ class _CategoryAsanasConfigWizardState
     // leftover groups/stages/fees from a previously configured category.
     if (!_config.configured) {
       _config.resetWizardFieldsToDefaults();
+      final ctrl = widget.competitionController;
+      if (ctrl != null) {
+        final mapped = ctrl.mappedAmountsFor(
+          _config.categoryId,
+          categoryName: _config.categoryName,
+        );
+        _config.feeAmount = mapped.amount;
+        _config.spotFeeAmount = mapped.spotAmount;
+      }
     }
 
     if (!_config.isOnlineMode) {
@@ -275,10 +297,15 @@ class _CategoryAsanasConfigWizardState
     _refreshGroupTypeFromSelection();
     if (_config.isOnlineMode) {
       _applyImplicitOnlineStage();
-      // Temporarily Count-only: hide Video and default Count as selected.
-      if (!_config.isCountSubmission) {
-        _config.submissionType = 'COUNT';
+      if (_config.isCountSubmission) {
         _config.scoringMethod = 'NONE';
+      } else if (_config.isVideoSubmission) {
+        if (_config.scoringMethodNormalized == 'NONE') {
+          _config.scoringMethod = 'MARKS';
+        }
+        _config.howManyTimes = null;
+        _config.increaseCountEnabled = false;
+        _config.increaseCountRanges = <IncreaseCountRangeModel>[];
       }
     }
 
@@ -340,6 +367,17 @@ class _CategoryAsanasConfigWizardState
               initialSpot.truncateToDouble() == initialSpot ? 0 : 2,
             ),
     );
+    _earlyBirdFeeController = TextEditingController(
+      text: _moneyFieldText(_config.earlyBirdFeeAmount),
+    );
+    _bulkDiscountFeeController = TextEditingController(
+      text: _moneyFieldText(_config.bulkDiscountFeeAmount),
+    );
+    _bulkDiscountCountController = TextEditingController(
+      text: _config.bulkDiscountMinCount > 0
+          ? '${_config.bulkDiscountMinCount}'
+          : '',
+    );
     _minTimeController =
         TextEditingController(text: _config.minTime ?? '01:00');
     _maxTimeController =
@@ -352,17 +390,24 @@ class _CategoryAsanasConfigWizardState
     _howManyTimesController = TextEditingController(
       text: _config.howManyTimes == null ? '' : '${_config.howManyTimes}',
     );
+    _maxVideoUploadsController = TextEditingController(
+      text: _config.maxVideoUploads == null ? '' : '${_config.maxVideoUploads}',
+    );
   }
 
   @override
   void dispose() {
     _feeController.dispose();
     _spotFeeController.dispose();
+    _earlyBirdFeeController.dispose();
+    _bulkDiscountFeeController.dispose();
+    _bulkDiscountCountController.dispose();
     _minTimeController.dispose();
     _maxTimeController.dispose();
     _stageCountController.dispose();
     _durationDaysController.dispose();
     _howManyTimesController.dispose();
+    _maxVideoUploadsController.dispose();
     for (final entry in _gradeEntries) {
       entry.dispose();
     }
@@ -635,9 +680,20 @@ class _CategoryAsanasConfigWizardState
     if (current.id == _WizardStepId.submissionType &&
         !_config.hasSubmissionType) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select Count to continue.')),
+        const SnackBar(
+          content: Text('Select Video or Count to continue.'),
+        ),
       );
       return;
+    }
+    if (current.id == _WizardStepId.submissionType) {
+      final uploadRuleError = _videoUploadRuleError();
+      if (uploadRuleError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(uploadRuleError)),
+        );
+        return;
+      }
     }
     _goToStep(_currentStep + 1);
   }
@@ -669,7 +725,23 @@ class _CategoryAsanasConfigWizardState
       if (typeIndex >= 0) _goToStep(typeIndex + 1);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Select Count to continue.')),
+          const SnackBar(
+            content: Text('Select Video or Count to continue.'),
+          ),
+        );
+      }
+      return;
+    }
+    final uploadRuleError =
+        _config.isOnlineMode ? _videoUploadRuleError() : null;
+    if (uploadRuleError != null) {
+      final typeIndex = _visibleSteps.indexWhere(
+        (s) => s.id == _WizardStepId.submissionType,
+      );
+      if (typeIndex >= 0) _goToStep(typeIndex + 1);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(uploadRuleError)),
         );
       }
       return;
@@ -682,23 +754,40 @@ class _CategoryAsanasConfigWizardState
     if (_config.isOnlineMode && _config.isCountSubmission) {
       _config.scoringMethod = 'NONE';
     }
+    if (_config.isOnlineMode && _config.isVideoSubmission) {
+      _config.howManyTimes = null;
+      _config.increaseCountEnabled = false;
+      _config.increaseCountRanges = <IncreaseCountRangeModel>[];
+    }
     _config.grades = _gradeEntries
         .map((e) => e.toModel())
         .whereType<CompetitionGradeModel>()
         .toList();
-    _config.durationDays = int.tryParse(_durationDaysController.text.trim());
-    if (_config.durationDays == 1) {
-      _config.howManyTimes = int.tryParse(_howManyTimesController.text.trim());
+    if (_config.isAsanas) {
+      _config.durationDays = null;
+      _config.howManyTimes = null;
       _config.increaseCountEnabled = false;
       _config.increaseCountRanges = <IncreaseCountRangeModel>[];
     } else {
-      _config.howManyTimes = null;
-      _config.increaseCountRanges = _config.increaseCountEnabled
-          ? _increaseCountEntries
-              .map((e) => e.toModel())
-              .whereType<IncreaseCountRangeModel>()
-              .toList()
-          : <IncreaseCountRangeModel>[];
+      _config.durationDays = int.tryParse(_durationDaysController.text.trim());
+      if (_config.isOnlineMode && _config.isVideoSubmission) {
+        _config.howManyTimes = null;
+        _config.increaseCountEnabled = false;
+        _config.increaseCountRanges = <IncreaseCountRangeModel>[];
+      } else if (_config.durationDays == 1) {
+        _config.howManyTimes =
+            int.tryParse(_howManyTimesController.text.trim());
+        _config.increaseCountEnabled = false;
+        _config.increaseCountRanges = <IncreaseCountRangeModel>[];
+      } else {
+        _config.howManyTimes = null;
+        _config.increaseCountRanges = _config.increaseCountEnabled
+            ? _increaseCountEntries
+                .map((e) => e.toModel())
+                .whereType<IncreaseCountRangeModel>()
+                .toList()
+            : <IncreaseCountRangeModel>[];
+      }
     }
     _config.minTime = _minTimeController.text.trim().isEmpty
         ? null
@@ -708,6 +797,19 @@ class _CategoryAsanasConfigWizardState
         : _maxTimeController.text.trim();
     _config.feeAmount =
         double.tryParse(_feeController.text.trim()) ?? _config.feeAmount;
+    final offerError = _applyAndValidateFeeOffers();
+    if (offerError != null) {
+      final feesIndex = _visibleSteps.indexWhere(
+        (s) => s.id == _WizardStepId.fees,
+      );
+      if (feesIndex >= 0) _goToStep(feesIndex + 1);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(offerError)),
+        );
+      }
+      return;
+    }
     if (_config.isOnlineMode) {
       _config.spotFeeAmount = _config.feeAmount;
     } else {
@@ -847,6 +949,20 @@ class _CategoryAsanasConfigWizardState
                                   : const Color(0xFF0F766E))
                               .withValues(alpha: 0.35),
                         ),
+                        if (_config.isOnlineMode && _config.hasSubmissionType)
+                          _badge(
+                            _config.submissionTypeLabel,
+                            bg: _config.isVideoSubmission
+                                ? const Color(0xFFFEF3C7)
+                                : primary.withValues(alpha: 0.12),
+                            fg: _config.isVideoSubmission
+                                ? const Color(0xFFB45309)
+                                : primary,
+                            border: (_config.isVideoSubmission
+                                    ? const Color(0xFFF59E0B)
+                                    : primary)
+                                .withValues(alpha: 0.35),
+                          ),
                         _badge(
                           'Step $_currentStep of $_totalSteps',
                           bg: Colors.white,
@@ -1706,13 +1822,24 @@ class _CategoryAsanasConfigWizardState
                                         fontWeight: FontWeight.w600,
                                         color: sel
                                             ? Colors.white
-                                            : Colors.grey.shade700,
+                                            : Colors.grey.shade800,
                                       ),
                                     ),
                                     selected: sel,
                                     showCheckmark: false,
                                     selectedColor: primary,
                                     backgroundColor: Colors.white,
+                                    color: WidgetStateProperty.resolveWith((
+                                      states,
+                                    ) {
+                                      if (states.contains(WidgetState.selected)) {
+                                        return primary;
+                                      }
+                                      return Colors.white;
+                                    }),
+                                    surfaceTintColor: Colors.transparent,
+                                    elevation: 0,
+                                    pressElevation: 0,
                                     visualDensity: VisualDensity.compact,
                                     materialTapTargetSize:
                                         MaterialTapTargetSize.shrinkWrap,
@@ -1754,109 +1881,610 @@ class _CategoryAsanasConfigWizardState
     );
   }
 
-  // ─── Step: Select Type (online) ───────────────────────────────────────────
+  // ─── Step: Submission (online Video / Count) ──────────────────────────────
 
-  Widget _buildSubmissionTypeStep(Color primary) {
-    return _stepCard(
-      primary: primary,
-      title: _numberedTitle('PARTICIPANT SUBMISSION'),
-      icon: Icons.numbers_rounded,
+  void _selectSubmissionType(String type) {
+    if (_readOnly) return;
+    final normalized = type.trim().toUpperCase();
+    if (normalized != 'VIDEO' && normalized != 'COUNT') return;
+    setState(() {
+      _config.submissionType = normalized;
+      if (_config.isCountSubmission) {
+        _config.scoringMethod = 'NONE';
+      } else {
+        if (_config.scoringMethodNormalized == 'NONE') {
+          _config.scoringMethod = 'MARKS';
+        }
+        // Count-only challenge rules do not apply to Video.
+        _config.howManyTimes = null;
+        _config.increaseCountEnabled = false;
+        _config.increaseCountRanges = <IncreaseCountRangeModel>[];
+        _howManyTimesController.clear();
+        for (final entry in _increaseCountEntries) {
+          entry.dispose();
+        }
+        _increaseCountEntries = <IncreaseCountRangeEntry>[];
+      }
+      if (_currentStep > _totalSteps) {
+        _currentStep = _totalSteps;
+      }
+    });
+  }
+
+  static const int _maxVideoUploadLimit = 100;
+
+  /// Null when the Video upload rule is complete; otherwise the message to show.
+  String? _videoUploadRuleError() {
+    if (!_config.isSingleVideoUpload) return null;
+    final limit = _config.maxVideoUploads;
+    if (limit == null || limit < 1 || limit > _maxVideoUploadLimit) {
+      return 'Enter how many uploads are allowed (1 to $_maxVideoUploadLimit).';
+    }
+    return null;
+  }
+
+  static const int _defaultVideoUploadLimit = 3;
+
+  void _selectVideoUploadMode(String mode) {
+    if (_readOnly) return;
+    setState(() {
+      _config.videoUploadMode = mode == 'SINGLE' ? 'SINGLE' : 'DAILY';
+      if (_config.isSingleVideoUpload) {
+        // Start from a sensible default instead of an empty, already-invalid field.
+        _config.maxVideoUploads ??= _defaultVideoUploadLimit;
+        _maxVideoUploadsController.text = '${_config.maxVideoUploads}';
+      } else {
+        _config.maxVideoUploads = null;
+        _maxVideoUploadsController.clear();
+      }
+    });
+  }
+
+  void _stepMaxVideoUploads(int delta) {
+    if (_readOnly) return;
+    final current = _config.maxVideoUploads ?? _defaultVideoUploadLimit;
+    final next = (current + delta).clamp(1, _maxVideoUploadLimit);
+    setState(() {
+      _config.maxVideoUploads = next;
+      _maxVideoUploadsController.text = '$next';
+    });
+  }
+
+  Widget _buildVideoSettingsPanel(Color primary) {
+    final single = _config.isSingleVideoUpload;
+    final limit = _config.maxVideoUploads;
+    final ruleError = _videoUploadRuleError();
+    final summary = single
+        ? (limit == null || ruleError != null
+            ? 'Set an upload limit to continue.'
+            : 'Participants can upload up to $limit ${limit == 1 ? 'time' : 'times'}. '
+                'Each upload replaces the previous one, and the latest is scored.')
+        : 'Participants upload one video per day. Re-uploading on the same day replaces that day\'s video.';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 16, color: primary),
+              const SizedBox(width: 6),
+              Text(
+                'VIDEO SETTINGS',
+                style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 0.6,
+                  fontWeight: FontWeight.w800,
+                  color: primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Text(
-            'Participants submit a daily count for this online challenge.',
-            style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: primary.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: primary.withValues(alpha: 0.22)),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: primary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.numbers_rounded, color: primary, size: 24),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Daily Count',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: primary,
-                              ),
-                            ),
-                          ),
-                          _badge(
-                            'Active',
-                            bg: primary.withValues(alpha: 0.14),
-                            fg: primary,
-                            border: primary.withValues(alpha: 0.3),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Participants enter their count each day. Jury scoring is not used.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: Colors.grey.shade700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            'Upload frequency',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: Colors.grey.shade800,
             ),
           ),
-          const SizedBox(height: 14),
-          ...[
-            'Participants log count during the challenge period',
-            'Daily entries are tracked automatically',
-            'No video upload or jury scoring required',
-          ].map(
-            (line) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked = constraints.maxWidth < 520;
+              final daily = _videoModeTile(
+                primary: primary,
+                selected: !single,
+                icon: Icons.event_repeat_outlined,
+                title: 'Daily video',
+                subtitle: 'One video each day',
+                onTap: () => _selectVideoUploadMode('DAILY'),
+              );
+              final once = _videoModeTile(
+                primary: primary,
+                selected: single,
+                icon: Icons.video_file_outlined,
+                title: 'Single video',
+                subtitle: 'One video for the whole competition',
+                onTap: () => _selectVideoUploadMode('SINGLE'),
+              );
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [daily, const SizedBox(height: 8), once],
+                );
+              }
+              return Row(
                 children: [
-                  Icon(Icons.check_circle_outline, size: 16, color: primary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      line,
+                  Expanded(child: daily),
+                  const SizedBox(width: 10),
+                  Expanded(child: once),
+                ],
+              );
+            },
+          ),
+          if (single) ...[
+            const SizedBox(height: 14),
+            Divider(height: 1, color: Colors.grey.shade200),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final stacked = constraints.maxWidth < 420;
+                final label = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Upload limit',
                       style: TextStyle(
-                        fontSize: 12,
-                        height: 1.35,
-                        color: Colors.grey.shade700,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.grey.shade800,
                       ),
                     ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Maximum uploads per participant (1–$_maxVideoUploadLimit)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                );
+                final stepper = _uploadLimitStepper(primary, hasError: ruleError != null);
+                if (stacked) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [label, const SizedBox(height: 10), stepper],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 12),
+                    stepper,
+                  ],
+                );
+              },
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                ruleError != null ? Icons.error_outline : Icons.info_outline,
+                size: 16,
+                color: ruleError != null ? Colors.red.shade600 : Colors.grey.shade500,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  summary,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: ruleError != null ? Colors.red.shade700 : Colors.grey.shade700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _videoModeTile({
+    required Color primary,
+    required bool selected,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected ? Colors.white : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: _readOnly ? null : onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? primary.withValues(alpha: 0.6) : Colors.grey.shade300,
+              width: selected ? 1.5 : 1,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: primary.withValues(alpha: 0.08),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: selected ? primary : Colors.grey.shade500),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? primary : Colors.grey.shade800,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                size: 18,
+                color: selected ? primary : Colors.grey.shade400,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _uploadLimitStepper(Color primary, {required bool hasError}) {
+    final value = _config.maxVideoUploads;
+    Widget button(IconData icon, int delta, bool enabled) {
+      return SizedBox(
+        width: 36,
+        height: 38,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 18,
+          splashRadius: 18,
+          color: primary,
+          disabledColor: Colors.grey.shade300,
+          onPressed: _readOnly || !enabled ? null : () => _stepMaxVideoUploads(delta),
+          icon: Icon(icon),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: hasError ? Colors.red.shade400 : Colors.grey.shade300,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(Icons.remove_rounded, -1, value == null || value > 1),
+          SizedBox(
+            width: 48,
+            child: TextFormField(
+              controller: _maxVideoUploadsController,
+              enabled: !_readOnly,
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(3),
+              ],
+              decoration: const InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(vertical: 10),
+                hintText: '—',
+              ),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              onChanged: (v) {
+                setState(() {
+                  _config.maxVideoUploads = int.tryParse(v.trim());
+                });
+              },
+            ),
+          ),
+          button(Icons.add_rounded, 1, value == null || value < _maxVideoUploadLimit),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: const BorderRadius.horizontal(right: Radius.circular(9)),
+              border: Border(left: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: Text(
+              'uploads',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _driveRequirementNote() {
+    const fg = Color(0xFF1E40AF);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.add_to_drive_outlined, size: 18, color: fg),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: const TextStyle(fontSize: 12, height: 1.45, color: fg),
+                children: const [
+                  TextSpan(
+                    text: 'Google Drive required. ',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(text: 'Use '),
+                  TextSpan(
+                    text: 'Connect Google Drive',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextSpan(
+                    text: ' on the competition form. The upload folder is created for you, '
+                        'and jury scoring is set up in the next steps.',
                   ),
                 ],
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSubmissionTypeStep(Color primary) {
+    final selectedCount = _config.isCountSubmission;
+    final selectedVideo = _config.isVideoSubmission;
+    return _stepCard(
+      primary: primary,
+      title: _numberedTitle('PARTICIPANT SUBMISSION'),
+      icon: Icons.cloud_upload_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Choose how participants submit for this online category.',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked = constraints.maxWidth < 560;
+              final videoCard = _buildSubmissionOptionCard(
+                primary: primary,
+                value: 'VIDEO',
+                selected: selectedVideo,
+                icon: Icons.videocam_outlined,
+                title: 'Video',
+                description:
+                    'Participants upload MP4 videos, saved to your Google Drive. Jury scores them.',
+              );
+              final countCard = _buildSubmissionOptionCard(
+                primary: primary,
+                value: 'COUNT',
+                selected: selectedCount,
+                icon: Icons.numbers_rounded,
+                title: 'Count',
+                description:
+                    'Participants enter their count each day. Jury scoring is not used.',
+              );
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    videoCard,
+                    const SizedBox(height: 12),
+                    countCard,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: videoCard),
+                  const SizedBox(width: 12),
+                  Expanded(child: countCard),
+                ],
+              );
+            },
+          ),
+          if (selectedVideo) ...[
+            const SizedBox(height: 14),
+            _buildVideoSettingsPanel(primary),
+            const SizedBox(height: 12),
+            _driveRequirementNote(),
+          ] else if (selectedCount) ...[
+            const SizedBox(height: 14),
+            ...[
+              'Participants log count during the challenge period',
+              'Daily entries are tracked automatically',
+              'No video upload or jury scoring required',
+            ].map((line) => _submissionBullet(primary, line)),
+          ] else ...[
+            const SizedBox(height: 12),
+            Text(
+              'Select Video or Count to continue.',
+              style: TextStyle(fontSize: 12, color: Colors.red.shade700),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _submissionBullet(Color primary, String line) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.check_circle_outline, size: 16, color: primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              line,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: Colors.grey.shade700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubmissionOptionCard({
+    required Color primary,
+    required String value,
+    required bool selected,
+    required IconData icon,
+    required String title,
+    required String description,
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: selected
+          ? primary.withValues(alpha: 0.06)
+          : Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: _readOnly ? null : (onTap ?? () => _selectSubmissionType(value)),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? primary.withValues(alpha: 0.55)
+                  : Colors.grey.shade300,
+              width: selected ? 1.6 : 1,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? primary.withValues(alpha: 0.14)
+                      : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  icon,
+                  color: selected ? primary : Colors.grey.shade600,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: selected ? primary : Colors.grey.shade800,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: 20,
+                          color: selected ? primary : Colors.grey.shade400,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      description,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1895,266 +2523,387 @@ class _CategoryAsanasConfigWizardState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Main fields — Scoring + Participants (+ Upgrade when enabled)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _labeledField(
-                  label: 'Scoring Method',
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey('scoring-$scoringValue'),
-                    initialValue: scoringValue,
-                    isExpanded: true,
-                    decoration: _compactDecoration(),
-                    items: _scoringMethods
-                        .map(
-                          (m) => DropdownMenuItem(
-                            value: m.value,
-                            child: Text(
-                              m.label,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
-                              ),
+          // Text(
+          //   'Set how this category is scored, then turn on any optional rules.',
+          //   style: TextStyle(
+          //     fontSize: 12,
+          //     height: 1.4,
+          //     color: Colors.grey.shade600,
+          //   ),
+          // ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 480;
+              final scoringField = _labeledField(
+                label: 'Scoring Method',
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('scoring-$scoringValue'),
+                  initialValue: scoringValue,
+                  isExpanded: true,
+                  decoration: _compactDecoration(),
+                  items: _scoringMethods
+                      .map(
+                        (m) => DropdownMenuItem(
+                          value: m.value,
+                          child: Text(
+                            m.label,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
                             ),
                           ),
-                        )
-                        .toList(),
-                    onChanged: _readOnly
-                        ? null
-                        : (v) {
-                            if (v == null) return;
-                            setState(() => _config.scoringMethod = v);
-                          },
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _readOnly
+                      ? null
+                      : (v) {
+                          if (v == null) return;
+                          setState(() => _config.scoringMethod = v);
+                        },
+                ),
+              );
+              final participantsField = _intDropdown(
+                label: 'Participants / Stage',
+                value: _config.participantsPerStage ?? 5,
+                items: List.generate(10, (i) => i + 1),
+                onChanged: (v) => setState(
+                  () => _config.participantsPerStage = v,
+                ),
+              );
+              if (wide) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: scoringField),
+                    const SizedBox(width: 12),
+                    Expanded(child: participantsField),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  scoringField,
+                  const SizedBox(height: 12),
+                  participantsField,
+                ],
+              );
+            },
+          ),
+          if (_showsMarksLimits || _isTimedScoring) ...[
+            const SizedBox(height: 18),
+            _scoringSectionLabel('Score limits'),
+            const SizedBox(height: 10),
+            if (_showsMarksLimits)
+              Row(
+                children: [
+                  Expanded(
+                    child: _intDropdown(
+                      label: 'Min Marks',
+                      value: _config.minimumMarks ?? 1,
+                      items: const [1, 2, 3, 4, 5, 10, 20],
+                      onChanged: (v) =>
+                          setState(() => _config.minimumMarks = v),
+                    ),
                   ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _intDropdown(
+                      label: 'Max Marks',
+                      value: _config.maximumMarks ?? 10,
+                      items: const [10, 20, 50, 100],
+                      onChanged: (v) =>
+                          setState(() => _config.maximumMarks = v),
+                    ),
+                  ),
+                ],
+              ),
+            if (_showsMarksLimits && _isTimedScoring) const SizedBox(height: 12),
+            if (_isTimedScoring)
+              Row(
+                children: [
+                  Expanded(
+                    child: _timePickerField(
+                      label: 'Min Time',
+                      value: _parseHhMm(
+                        _config.minTime ?? _minTimeController.text,
+                      ),
+                      onPicked: (t) {
+                        final formatted = _formatHhMm(t);
+                        setState(() {
+                          _config.minTime = formatted;
+                          _minTimeController.text = formatted;
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _timePickerField(
+                      label: 'Max Time',
+                      value: _parseHhMm(
+                        _config.maxTime ?? _maxTimeController.text,
+                      ),
+                      onPicked: (t) {
+                        final formatted = _formatHhMm(t);
+                        setState(() {
+                          _config.maxTime = formatted;
+                          _maxTimeController.text = formatted;
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
+          ],
+          const SizedBox(height: 20),
+          _scoringSectionLabel('Optional rules'),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final sideBySide = constraints.maxWidth >= 640;
+              final upgradePanel = _scoringRulePanel(
+                primary: primary,
+                title: 'Upgrade',
+                subtitle: 'Promote top performers into another category.',
+                enabled: _upgradeEnabled,
+                onChanged: (enabled) {
+                  setState(() {
+                    _upgradeEnabled = enabled;
+                    if (enabled) {
+                      _config.upgradeTop ??= 3;
+                    } else {
+                      _config.upgradeTop = null;
+                      _config.upgradeToCategoryId = null;
+                      _config.upgradeToCategoryName = null;
+                    }
+                  });
+                },
+                child: _upgradeEnabled
+                    ? LayoutBuilder(
+                        builder: (context, constraints) {
+                          final wide = constraints.maxWidth >= 420;
+                          final topField = _intDropdown(
+                            label: 'Upgrade Top',
+                            value: (_config.upgradeTop ?? 3).clamp(1, 10),
+                            items: List.generate(10, (i) => i + 1),
+                            onChanged: (v) =>
+                                setState(() => _config.upgradeTop = v),
+                          );
+                          final categoryField = _labeledField(
+                            label: 'Upgrade To Category',
+                            child: DropdownButtonFormField<String?>(
+                              // Use `value` (controlled) — `initialValue` only applies on
+                              // first mount, so changing selection never updated the UI.
+                              value: currentUpgrade != null &&
+                                      currentUpgrade.isNotEmpty &&
+                                      upgradeItems.contains(currentUpgrade)
+                                  ? currentUpgrade
+                                  : null,
+                              isExpanded: true,
+                              decoration: _compactDecoration(),
+                              items: upgradeItems
+                                  .map(
+                                    (name) => DropdownMenuItem<String?>(
+                                      value: name,
+                                      child: Text(
+                                        name ?? '— None —',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: _readOnly
+                                  ? null
+                                  : (v) {
+                                      setState(() {
+                                        _config.upgradeToCategoryName = v;
+                                        // Always clear id when target changes so a stale
+                                        // id cannot keep pointing at the previous category.
+                                        _config.upgradeToCategoryId = null;
+                                      });
+                                    },
+                            ),
+                          );
+                          if (wide) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: topField),
+                                const SizedBox(width: 12),
+                                Expanded(flex: 2, child: categoryField),
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              topField,
+                              const SizedBox(height: 12),
+                              categoryField,
+                            ],
+                          );
+                        },
+                      )
+                    : null,
+              );
+              final tiePanel = _scoringRulePanel(
+                primary: primary,
+                title: 'Tie Breaker',
+                subtitle:
+                    'Resolve equal scores with a defined tie-break rule.',
+                enabled: _config.tieBreakerEnabled,
+                onChanged: (enabled) {
+                  setState(() => _config.tieBreakerEnabled = enabled);
+                },
+              );
+              if (!sideBySide) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    upgradePanel,
+                    const SizedBox(height: 10),
+                    tiePanel,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: upgradePanel),
+                  const SizedBox(width: 10),
+                  Expanded(child: tiePanel),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          _scoringRulePanel(
+            primary: primary,
+            title: 'Skipped Asana',
+            subtitle: 'Allow a limited number of skipped asanas in scoring.',
+            enabled: _config.skippedAsanaEnabled,
+            onChanged: (enabled) {
+              setState(() => _config.skippedAsanaEnabled = enabled);
+            },
+            child: _config.skippedAsanaEnabled
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: _intDropdown(
+                          label: 'Skipped Count',
+                          value: _config.skippedAsanaCount.clamp(1, 10),
+                          items: List.generate(10, (i) => i + 1),
+                          onChanged: (v) =>
+                              setState(() => _config.skippedAsanaCount = v),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _intDropdown(
+                          label: 'Skipped Marks',
+                          value: _config.skippedAsanaMarks,
+                          items: const [0, 1, 2, 3, 4, 5, 10],
+                          onChanged: (v) =>
+                              setState(() => _config.skippedAsanaMarks = v),
+                        ),
+                      ),
+                    ],
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _scoringSectionLabel(String label) {
+    return Text(
+      label.toUpperCase(),
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.7,
+        color: Colors.grey.shade500,
+      ),
+    );
+  }
+
+  Widget _scoringRulePanel({
+    required Color primary,
+    required String title,
+    required String subtitle,
+    required bool enabled,
+    required ValueChanged<bool> onChanged,
+    Widget? child,
+  }) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: enabled ? primary.withValues(alpha: 0.04) : Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: enabled
+              ? primary.withValues(alpha: 0.28)
+              : Colors.grey.shade200,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: enabled ? primary : const Color(0xFF1F2937),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.35,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 10),
-              Expanded(
-                child: _intDropdown(
-                  label: 'Participants / Stage',
-                  value: _config.participantsPerStage ?? 5,
-                  items: List.generate(10, (i) => i + 1),
-                  onChanged: (v) => setState(
-                    () => _config.participantsPerStage = v,
-                  ),
-                ),
-              ),
-              if (_upgradeEnabled) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _intDropdown(
-                    label: 'Upgrade Top',
-                    value: (_config.upgradeTop ?? 3).clamp(1, 10),
-                    items: List.generate(10, (i) => i + 1),
-                    onChanged: (v) => setState(() => _config.upgradeTop = v),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _labeledField(
-                    label: 'Upgrade To Category',
-                    child: DropdownButtonFormField<String?>(
-                      // Use `value` (controlled) — `initialValue` only applies on
-                      // first mount, so changing selection never updated the UI.
-                      value: currentUpgrade != null &&
-                              currentUpgrade.isNotEmpty &&
-                              upgradeItems.contains(currentUpgrade)
-                          ? currentUpgrade
-                          : null,
-                      isExpanded: true,
-                      decoration: _compactDecoration(),
-                      items: upgradeItems
-                          .map(
-                            (name) => DropdownMenuItem<String?>(
-                              value: name,
-                              child: Text(
-                                name ?? '— None —',
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: _readOnly
-                          ? null
-                          : (v) {
-                              setState(() {
-                                _config.upgradeToCategoryName = v;
-                                // Always clear id when target changes so a stale
-                                // id cannot keep pointing at the previous category.
-                                _config.upgradeToCategoryId = null;
-                              });
-                            },
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Checkbox(
-                value: _upgradeEnabled,
-                onChanged: _readOnly
-                    ? null
-                    : (v) {
-                        final enabled = v ?? false;
-                        setState(() {
-                          _upgradeEnabled = enabled;
-                          if (enabled) {
-                            _config.upgradeTop ??= 3;
-                          } else {
-                            _config.upgradeTop = null;
-                            _config.upgradeToCategoryId = null;
-                            _config.upgradeToCategoryName = null;
-                          }
-                        });
-                      },
-                activeColor: primary,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-              ),
-              const Text(
-                'Enable Upgrade',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Checkbox(
-                value: _config.tieBreakerEnabled,
-                onChanged: _readOnly
-                    ? null
-                    : (v) {
-                        setState(() {
-                          _config.tieBreakerEnabled = v ?? false;
-                        });
-                      },
-                activeColor: primary,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-              ),
-              const Text(
-                'Enable Tie Breaker',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+              Transform.scale(
+                scale: 0.82,
+                child: Switch(
+                  value: enabled,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: primary,
+                  onChanged: _readOnly ? null : onChanged,
                 ),
               ),
             ],
           ),
-          if (_showsMarksLimits) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: _intDropdown(
-                    label: 'Min Marks',
-                    value: _config.minimumMarks ?? 1,
-                    items: const [1, 2, 3, 4, 5, 10, 20],
-                    onChanged: (v) =>
-                        setState(() => _config.minimumMarks = v),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _intDropdown(
-                    label: 'Max Marks',
-                    value: _config.maximumMarks ?? 10,
-                    items: const [10, 20, 50, 100],
-                    onChanged: (v) =>
-                        setState(() => _config.maximumMarks = v),
-                  ),
-                ),
-              ],
-            ),
+          if (child != null) ...[
+            const SizedBox(height: 12),
+            child,
           ],
-          if (_isTimedScoring) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: _timePickerField(
-                    label: 'Min Time',
-                    value: _parseHhMm(_config.minTime ?? _minTimeController.text),
-                    onPicked: (t) {
-                      final formatted = _formatHhMm(t);
-                      setState(() {
-                        _config.minTime = formatted;
-                        _minTimeController.text = formatted;
-                      });
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _timePickerField(
-                    label: 'Max Time',
-                    value: _parseHhMm(_config.maxTime ?? _maxTimeController.text),
-                    onPicked: (t) {
-                      final formatted = _formatHhMm(t);
-                      setState(() {
-                        _config.maxTime = formatted;
-                        _maxTimeController.text = formatted;
-                      });
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 12),
-          Divider(color: Colors.grey.shade100),
-          const SizedBox(height: 8),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 16,
-            runSpacing: 10,
-            children: [
-              FilterChip(
-                label: const Text(
-                  'Enable Skipped Asana',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                ),
-                selected: _config.skippedAsanaEnabled,
-                selectedColor: primary.withValues(alpha: 0.15),
-                checkmarkColor: primary,
-                onSelected: _readOnly
-                    ? null
-                    : (v) => setState(() => _config.skippedAsanaEnabled = v),
-              ),
-              if (_config.skippedAsanaEnabled) ...[
-                SizedBox(
-                  width: 140,
-                  child: _intDropdown(
-                    label: 'Skipped Count',
-                    value: _config.skippedAsanaCount.clamp(1, 10),
-                    items: List.generate(10, (i) => i + 1),
-                    onChanged: (v) =>
-                        setState(() => _config.skippedAsanaCount = v),
-                  ),
-                ),
-                SizedBox(
-                  width: 140,
-                  child: _intDropdown(
-                    label: 'Skipped Marks',
-                    value: _config.skippedAsanaMarks,
-                    items: const [0, 1, 2, 3, 4, 5, 10],
-                    onChanged: (v) =>
-                        setState(() => _config.skippedAsanaMarks = v),
-                  ),
-                ),
-              ],
-            ],
-          ),
         ],
       ),
     );
@@ -2259,13 +3008,20 @@ class _CategoryAsanasConfigWizardState
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: sel ? Colors.white : Colors.grey.shade700,
+                      color: sel ? Colors.white : Colors.grey.shade800,
                     ),
                   ),
                   selected: sel,
                   showCheckmark: false,
                   selectedColor: primary,
                   backgroundColor: Colors.white,
+                  color: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.selected)) return primary;
+                    return Colors.white;
+                  }),
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 0,
+                  pressElevation: 0,
                   side: BorderSide(
                     color: sel ? primary : Colors.grey.shade300,
                   ),
@@ -2425,117 +3181,170 @@ class _CategoryAsanasConfigWizardState
               );
             },
           ),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 520;
-              final daysField = _labeledField(
-                label: 'Duration (days)',
-                child: TextFormField(
-                  controller: _durationDaysController,
-                  enabled: !_readOnly,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: _compactDecoration(hint: 'e.g. 40'),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                  onChanged: (v) {
-                    setState(() {
-                      _config.durationDays = int.tryParse(v.trim());
-                      if (_config.durationDays == 1) {
-                        _config.increaseCountEnabled = false;
-                      }
-                    });
-                  },
-                ),
-              );
-              final timesField = _labeledField(
-                label: 'How many times',
-                child: TextFormField(
-                  controller: _howManyTimesController,
-                  enabled: !_readOnly,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: _compactDecoration(hint: 'e.g. 50'),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                  onChanged: (v) {
-                    setState(() {
-                      _config.howManyTimes = int.tryParse(v.trim());
-                    });
-                  },
-                ),
-              );
-              final increaseCheckbox = Padding(
-                padding: const EdgeInsets.only(top: 22),
-                child: Row(
-                  children: [
-                    Checkbox(
-                      value: _config.increaseCountEnabled,
-                      onChanged: _readOnly
-                          ? null
-                          : (v) {
-                              final enabled = v ?? false;
-                              setState(() {
-                                _config.increaseCountEnabled = enabled;
-                                if (enabled && _increaseCountEntries.isEmpty) {
-                                  _increaseCountEntries.add(
-                                    IncreaseCountRangeEntry(),
-                                  );
-                                }
-                              });
-                            },
-                      activeColor: primary,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.compact,
+          if (_config.isChallenge) ...[
+            const SizedBox(height: 16),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 520;
+                final daysField = _labeledField(
+                  label: 'Duration (days)',
+                  child: TextFormField(
+                    controller: _durationDaysController,
+                    enabled: !_readOnly,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      TextInputFormatter.withFunction((oldValue, newValue) {
+                        final parsed = int.tryParse(newValue.text.trim());
+                        if (parsed != null && parsed > _maxChallengeDurationDays) {
+                          // Show inline (a SnackBar is hidden behind the
+                          // wizard dialog's barrier).
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted) return;
+                            setState(() {
+                              _durationDaysError =
+                                  'Max $_maxChallengeDurationDays days (4 months) allowed';
+                            });
+                          });
+                          return oldValue;
+                        }
+                        return newValue;
+                      }),
+                    ],
+                    decoration: _compactDecoration(
+                      hint: 'e.g. 40 (max $_maxChallengeDurationDays)',
+                    ).copyWith(
+                      errorText: _durationDaysError,
+                      errorMaxLines: 2,
                     ),
-                    const Flexible(
-                      child: Text(
-                        'Increase count',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                    onChanged: (v) {
+                      setState(() {
+                        _durationDaysError = null;
+                        _config.durationDays = int.tryParse(v.trim());
+                        if (_config.durationDays == 1) {
+                          _config.increaseCountEnabled = false;
+                        }
+                      });
+                    },
+                  ),
+                );
+                final showCountRules = !_config.isVideoSubmission;
+                final timesField = _labeledField(
+                  label: 'How many times',
+                  child: TextFormField(
+                    controller: _howManyTimesController,
+                    enabled: !_readOnly,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: _compactDecoration(hint: 'e.g. 50'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                    onChanged: (v) {
+                      setState(() {
+                        _config.howManyTimes = int.tryParse(v.trim());
+                      });
+                    },
+                  ),
+                );
+                final increaseCheckbox = Padding(
+                  padding: const EdgeInsets.only(top: 22),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Checkbox(
+                        value: _config.increaseCountEnabled,
+                        onChanged: _readOnly
+                            ? null
+                            : (v) {
+                                final enabled = v ?? false;
+                                setState(() {
+                                  _config.increaseCountEnabled = enabled;
+                                  if (enabled &&
+                                      _increaseCountEntries.isEmpty) {
+                                    _increaseCountEntries.add(
+                                      IncreaseCountRangeEntry(),
+                                    );
+                                  }
+                                });
+                              },
+                        activeColor: primary,
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Increase count',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Tick this if the asana count should go up over the challenge days. '
+                                'Then add day ranges with a count (e.g. days 1 to 40 = 50 times).',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.35,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              );
-              if (wide) {
-                return Row(
+                    ],
+                  ),
+                );
+                if (!showCountRules) {
+                  return daysField;
+                }
+                if (wide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: daysField),
+                      const SizedBox(width: 12),
+                      if (_isSingleDayDuration)
+                        Expanded(child: timesField)
+                      else
+                        Expanded(child: increaseCheckbox),
+                    ],
+                  );
+                }
+                return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(child: daysField),
-                    const SizedBox(width: 12),
-                    if (_isSingleDayDuration)
-                      Expanded(child: timesField)
-                    else
-                      Expanded(child: increaseCheckbox),
+                    daysField,
+                    if (_isSingleDayDuration) ...[
+                      const SizedBox(height: 12),
+                      timesField,
+                    ] else ...[
+                      const SizedBox(height: 4),
+                      increaseCheckbox,
+                    ],
                   ],
                 );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  daysField,
-                  if (_isSingleDayDuration) ...[
-                    const SizedBox(height: 12),
-                    timesField,
-                  ] else ...[
-                    const SizedBox(height: 4),
-                    increaseCheckbox,
-                  ],
-                ],
-              );
-            },
-          ),
-          if (!_isSingleDayDuration && _config.increaseCountEnabled) ...[
-            const SizedBox(height: 14),
-            _buildIncreaseCountRanges(primary),
+              },
+            ),
+            if (!_config.isVideoSubmission &&
+                !_isSingleDayDuration &&
+                _config.increaseCountEnabled) ...[
+              const SizedBox(height: 14),
+              _buildIncreaseCountRanges(primary),
+            ],
           ],
         ],
       ),
@@ -2555,7 +3364,7 @@ class _CategoryAsanasConfigWizardState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Add from–to ranges with a count (e.g. 1 to 40 = 50).',
+            'Add day ranges with a count. Example: 1 to 40 = 50 means days 1–40 are performed 50 times.',
             style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
           ),
           const SizedBox(height: 12),
@@ -2742,16 +3551,27 @@ class _CategoryAsanasConfigWizardState
             (item) => FilterChip(
               label: Text(
                 item.label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
+                  color: item.value ? Colors.white : Colors.grey.shade800,
                 ),
               ),
               selected: item.value,
-              selectedColor: primary.withValues(alpha: 0.15),
-              checkmarkColor: primary,
-              backgroundColor: Colors.grey.shade50,
-              side: BorderSide(color: Colors.grey.shade300),
+              showCheckmark: true,
+              checkmarkColor: Colors.white,
+              backgroundColor: Colors.white,
+              selectedColor: primary,
+              color: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) return primary;
+                return Colors.white;
+              }),
+              side: BorderSide(
+                color: item.value ? primary : Colors.grey.shade300,
+              ),
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              pressElevation: 0,
               onSelected: _readOnly ? null : (v) => item.onChanged(v),
             ),
           ),
@@ -2762,13 +3582,22 @@ class _CategoryAsanasConfigWizardState
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
+                  color: Colors.white,
                 ),
               ),
               selected: true,
-              selectedColor: primary.withValues(alpha: 0.15),
-              checkmarkColor: primary,
-              backgroundColor: Colors.grey.shade50,
-              side: BorderSide(color: Colors.grey.shade300),
+              showCheckmark: true,
+              checkmarkColor: Colors.white,
+              backgroundColor: Colors.white,
+              selectedColor: primary,
+              color: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) return primary;
+                return Colors.white;
+              }),
+              side: BorderSide(color: primary),
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              pressElevation: 0,
               onSelected: _readOnly
                   ? null
                   : (_) {
@@ -3308,13 +4137,20 @@ class _CategoryAsanasConfigWizardState
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: sel ? Colors.white : Colors.grey.shade700,
+                color: sel ? Colors.white : Colors.grey.shade800,
               ),
             ),
             selected: sel,
             showCheckmark: false,
             selectedColor: primary,
-            backgroundColor: Colors.grey.shade100,
+            backgroundColor: Colors.white,
+            color: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return primary;
+              return Colors.white;
+            }),
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            pressElevation: 0,
             side: BorderSide(color: sel ? primary : Colors.grey.shade300),
             onSelected: _readOnly
                 ? null
@@ -3425,7 +4261,6 @@ class _CategoryAsanasConfigWizardState
     required CompetitionController feeCtrl,
     required double storedAmount,
     required bool includePlatformFee,
-    required String title,
   }) {
     if (storedAmount <= 0) return const SizedBox.shrink();
     final breakdown = feeCtrl.breakdownCategoryAmount(
@@ -3433,60 +4268,62 @@ class _CategoryAsanasConfigWizardState
       includePlatformFee: includePlatformFee,
       categoryId: _config.categoryId,
     );
+    final cells = includePlatformFee
+        ? <(String, double, bool)>[
+            ('Amount', breakdown.baseAmount, false),
+            ('Fee', breakdown.totalFee, false),
+            ('Total', breakdown.totalAmount, true),
+          ]
+        : <(String, double, bool)>[
+            ('Fee', breakdown.totalFee, false),
+            ('Total payable', breakdown.totalAmount, true),
+          ];
 
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-            ),
-          ),
-          const SizedBox(height: 4),
-          if (includePlatformFee) ...[
-            Text(
-              'Amount: ₹${breakdown.baseAmount.toStringAsFixed(2)}',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Fee: ₹${breakdown.totalFee.toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: primary,
+      padding: const EdgeInsets.only(top: 14),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF7F8F8),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.grey.shade200),
+        ),
+        child: Row(
+          children: [
+            for (var i = 0; i < cells.length; i++) ...[
+              if (i > 0)
+                Container(width: 1, height: 32, color: Colors.grey.shade200),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        cells[i].$1,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '₹${cells[i].$2.toStringAsFixed(2)}',
+                        style: TextStyle(
+                          fontSize: cells[i].$3 ? 16 : 14,
+                          fontWeight: FontWeight.w800,
+                          color: cells[i].$3 ? primary : const Color(0xFF1F2937),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Total: ₹${breakdown.totalAmount.toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: primary,
-              ),
-            ),
-          ] else ...[
-            Text(
-              'Total payable: ₹${breakdown.totalAmount.toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: primary,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Fee: ₹${breakdown.totalFee.toStringAsFixed(2)}',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -3501,113 +4338,827 @@ class _CategoryAsanasConfigWizardState
     final includePlatformFee = _config.includeFeeInRegistration;
     final showBreakdown = isOnDemand && ctrl != null;
 
+    final earlyBirdAmount =
+        double.tryParse(_earlyBirdFeeController.text.trim()) ??
+            _config.earlyBirdFeeAmount;
+    final bulkAmount =
+        double.tryParse(_bulkDiscountFeeController.text.trim()) ??
+            _config.bulkDiscountFeeAmount;
+
     return _stepCard(
       primary: primary,
       title: _numberedTitle('CATEGORY REGISTRATION FEES'),
       icon: Icons.currency_rupee_rounded,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _labeledField(
-              label: 'Online fee per participant',
-              child: TextFormField(
-                controller: _feeController,
-                enabled: !_readOnly,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                ],
-                decoration: _compactDecoration(prefixText: '₹ '),
-                style: const TextStyle(fontWeight: FontWeight.w900),
-                onChanged: (v) {
-                  setState(() {
-                    _config.feeAmount = double.tryParse(v.trim()) ?? 0;
-                  });
-                },
-              ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stacked = constraints.maxWidth < 760;
+          final nav = _buildFeeOptionNav(primary, compact: stacked);
+          final detail = _buildFeeDetailPanel(
+            primary: primary,
+            showBreakdown: showBreakdown,
+            feeCtrl: ctrl,
+            includePlatformFee: includePlatformFee,
+            onlineAmount: onlineAmount,
+            spotAmount: spotAmount,
+            earlyBirdAmount: earlyBirdAmount,
+            bulkAmount: bulkAmount,
+          );
+          final footer = _buildSharedFeeFooter(
+            primary: primary,
+            isOnDemand: isOnDemand,
+            showBreakdown: showBreakdown,
+            feeCtrl: ctrl,
+            includePlatformFee: includePlatformFee,
+          );
+
+          return Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade200),
             ),
-            if (showBreakdown)
-              _buildFeeBreakdown(
-                primary: primary,
-                feeCtrl: ctrl,
-                storedAmount: onlineAmount,
-                includePlatformFee: includePlatformFee,
-                title: 'Online calculation',
-              ),
-            if (!_config.isOnlineMode) ...[
-              const SizedBox(height: 12),
-              _labeledField(
-                label: 'Spot fee per participant',
-                child: TextFormField(
-                  controller: _spotFeeController,
-                  enabled: !_readOnly,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                  ],
-                  decoration: _compactDecoration(prefixText: '₹ '),
-                  style: const TextStyle(fontWeight: FontWeight.w900),
-                  onChanged: (v) {
-                    setState(() {
-                      _config.spotFeeAmount = double.tryParse(v.trim()) ?? 0;
-                    });
-                  },
-                ),
-              ),
-              if (showBreakdown)
-                _buildFeeBreakdown(
-                  primary: primary,
-                  feeCtrl: ctrl,
-                  storedAmount: spotAmount,
-                  includePlatformFee: includePlatformFee,
-                  title: 'Spot calculation',
-                ),
-            ],
-            if (isOnDemand) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Checkbox(
-                    value: includePlatformFee,
-                    onChanged: _readOnly
-                        ? null
-                        : (value) => _toggleIncludePlatformFee(value ?? false),
-                    activeColor: primary,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const Text(
-                    'INCLUDE FEE',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+            child: Column(
+              children: [
+                if (stacked) ...[
+                  ColoredBox(
+                    color: const Color(0xFFF7F8F8),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                      child: nav,
                     ),
                   ),
-                ],
+                  Divider(height: 1, thickness: 1, color: Colors.grey.shade200),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                    child: detail,
+                  ),
+                ] else
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          width: 250,
+                          color: const Color(0xFFF7F8F8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
+                          ),
+                          child: nav,
+                        ),
+                        Container(width: 1, color: Colors.grey.shade200),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                            child: detail,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (footer != null) footer,
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFeeOptionNav(Color primary, {required bool compact}) {
+    final tiles = [
+      _feeOptionTile(
+        panel: _FeePanel.online,
+        title: 'Online Fee',
+        subtitle: _feeNavAmount(
+          double.tryParse(_feeController.text.trim()) ?? _config.feeAmount,
+        ),
+        primary: primary,
+        compact: compact,
+      ),
+      _feeOptionTile(
+        panel: _FeePanel.spot,
+        title: 'Spot Fee',
+        subtitle: _config.isOnlineMode
+            ? 'Uses online fee'
+            : _feeNavAmount(
+                double.tryParse(_spotFeeController.text.trim()) ??
+                    _config.spotFeeAmount,
               ),
-            ],
-            if (showBreakdown) ...[
-              const SizedBox(height: 4),
-              Obx(() {
-                final gatewayPct =
-                    ctrl.onDemandPaymentGatewayFeePercent.value;
-                final platformPct = ctrl.onDemandPlatformFeePercent.value;
-                return Text(
-                  'Platform ${platformPct.toStringAsFixed(1)}% + Gateway ${gatewayPct.toStringAsFixed(1)}%',
+        primary: primary,
+        compact: compact,
+      ),
+      _feeOptionTile(
+        panel: _FeePanel.earlyBird,
+        title: 'Early Bird',
+        subtitle: _config.earlyBirdEnabled
+            ? _offerRangeLabel(_config.earlyBirdFrom, _config.earlyBirdTo)
+            : 'Off',
+        primary: primary,
+        compact: compact,
+      ),
+      _feeOptionTile(
+        panel: _FeePanel.bulk,
+        title: 'Bulk Discount',
+        subtitle: _config.bulkDiscountEnabled ? _bulkNavSubtitle() : 'Off',
+        primary: primary,
+        compact: compact,
+      ),
+    ];
+
+    if (!compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: tiles,
+      );
+    }
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: tiles),
+    );
+  }
+
+  Widget _feeOptionTile({
+    required _FeePanel panel,
+    required String title,
+    required String subtitle,
+    required Color primary,
+    required bool compact,
+  }) {
+    final selected = _selectedFeePanel == panel;
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: compact ? 0 : 4,
+        right: compact ? 8 : 0,
+      ),
+      child: Material(
+        color: selected ? primary.withValues(alpha: 0.1) : Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _selectedFeePanel = panel),
+          child: Container(
+            width: compact ? 168 : null,
+            padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: selected
+                    ? primary.withValues(alpha: 0.35)
+                    : Colors.grey.shade200,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? primary : const Color(0xFF1F2937),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
-                    color: Colors.grey.shade500,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? primary : Colors.grey.shade600,
                   ),
-                );
-              }),
-            ],
-          ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildFeeDetailPanel({
+    required Color primary,
+    required bool showBreakdown,
+    required CompetitionController? feeCtrl,
+    required bool includePlatformFee,
+    required double onlineAmount,
+    required double spotAmount,
+    required double earlyBirdAmount,
+    required double bulkAmount,
+  }) {
+    final Widget body = switch (_selectedFeePanel) {
+      _FeePanel.online => _buildOnlineFeeDetails(
+          primary: primary,
+          showBreakdown: showBreakdown,
+          feeCtrl: feeCtrl,
+          includePlatformFee: includePlatformFee,
+          amount: onlineAmount,
+        ),
+      _FeePanel.spot => _buildSpotFeeDetails(
+          primary: primary,
+          showBreakdown: showBreakdown,
+          feeCtrl: feeCtrl,
+          includePlatformFee: includePlatformFee,
+          amount: spotAmount,
+        ),
+      _FeePanel.earlyBird => _buildEarlyBirdDetails(
+          primary: primary,
+          showBreakdown: showBreakdown,
+          feeCtrl: feeCtrl,
+          includePlatformFee: includePlatformFee,
+          amount: earlyBirdAmount,
+        ),
+      _FeePanel.bulk => _buildBulkDiscountDetails(
+          primary: primary,
+          showBreakdown: showBreakdown,
+          feeCtrl: feeCtrl,
+          includePlatformFee: includePlatformFee,
+          amount: bulkAmount,
+        ),
+    };
+
+    return body;
+  }
+
+  Widget _feeDetailHeading({
+    required String title,
+    required String hint,
+    required Color primary,
+    bool? enabled,
+    ValueChanged<bool>? onEnabled,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1F2937),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  hint,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onEnabled != null) ...[
+            const SizedBox(width: 12),
+            Transform.scale(
+              scale: 0.82,
+              child: Switch(
+                value: enabled ?? false,
+                activeThumbColor: Colors.white,
+                activeTrackColor: primary,
+                onChanged: _readOnly ? null : onEnabled,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOnlineFeeDetails({
+    required Color primary,
+    required bool showBreakdown,
+    required CompetitionController? feeCtrl,
+    required bool includePlatformFee,
+    required double amount,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _feeDetailHeading(
+          title: 'Online Fee',
+          hint: 'Charged when a participant registers online.',
+          primary: primary,
+        ),
+        _feeMoneyField(
+          label: 'Fee per participant',
+          controller: _feeController,
+          onAmount: (value) => _config.feeAmount = value,
+        ),
+        if (showBreakdown && feeCtrl != null)
+          _buildFeeBreakdown(
+            primary: primary,
+            feeCtrl: feeCtrl,
+            storedAmount: amount,
+            includePlatformFee: includePlatformFee,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSpotFeeDetails({
+    required Color primary,
+    required bool showBreakdown,
+    required CompetitionController? feeCtrl,
+    required bool includePlatformFee,
+    required double amount,
+  }) {
+    if (_config.isOnlineMode) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _feeDetailHeading(
+            title: 'Spot Fee',
+            hint:
+                'This category is online, so registration uses the online fee. Switch it to offline to set a separate on-the-day amount.',
+            primary: primary,
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _feeDetailHeading(
+          title: 'Spot Fee',
+          hint: 'Charged for on-the-day registration.',
+          primary: primary,
+        ),
+        _feeMoneyField(
+          label: 'Fee per participant',
+          controller: _spotFeeController,
+          onAmount: (value) => _config.spotFeeAmount = value,
+        ),
+        if (showBreakdown && feeCtrl != null)
+          _buildFeeBreakdown(
+            primary: primary,
+            feeCtrl: feeCtrl,
+            storedAmount: amount,
+            includePlatformFee: includePlatformFee,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildEarlyBirdDetails({
+    required Color primary,
+    required bool showBreakdown,
+    required CompetitionController? feeCtrl,
+    required bool includePlatformFee,
+    required double amount,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _feeDetailHeading(
+          title: 'Early Bird',
+          hint: 'A lower fee that applies only between these dates.',
+          primary: primary,
+          enabled: _config.earlyBirdEnabled,
+          onEnabled: (value) {
+            setState(() => _config.earlyBirdEnabled = value);
+          },
+        ),
+        if (_config.earlyBirdEnabled) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ..._offerDateRangeFields(
+                from: _config.earlyBirdFrom,
+                to: _config.earlyBirdTo,
+                onFrom: (value) =>
+                    setState(() => _config.earlyBirdFrom = value),
+                onTo: (value) => setState(() => _config.earlyBirdTo = value),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _feeMoneyField(
+                  label: 'Fee per participant',
+                  controller: _earlyBirdFeeController,
+                  onAmount: (value) => _config.earlyBirdFeeAmount = value,
+                ),
+              ),
+            ],
+          ),
+          if (showBreakdown && feeCtrl != null)
+            _buildFeeBreakdown(
+              primary: primary,
+              feeCtrl: feeCtrl,
+              storedAmount: amount,
+              includePlatformFee: includePlatformFee,
+            ),
+        ] else
+          Text(
+            'Turn this on to set the dates and the discounted fee.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildBulkDiscountDetails({
+    required Color primary,
+    required bool showBreakdown,
+    required CompetitionController? feeCtrl,
+    required bool includePlatformFee,
+    required double amount,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _feeDetailHeading(
+          title: 'Bulk Registration Discount',
+          hint:
+              'A lower fee when one registration includes at least this many participants.',
+          primary: primary,
+          enabled: _config.bulkDiscountEnabled,
+          onEnabled: (value) {
+            setState(() => _config.bulkDiscountEnabled = value);
+          },
+        ),
+        if (_config.bulkDiscountEnabled) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ..._offerDateRangeFields(
+                from: _config.bulkDiscountFrom,
+                to: _config.bulkDiscountTo,
+                onFrom: (value) =>
+                    setState(() => _config.bulkDiscountFrom = value),
+                onTo: (value) =>
+                    setState(() => _config.bulkDiscountTo = value),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _labeledField(
+                  label: 'Minimum participants',
+                  child: TextFormField(
+                    controller: _bulkDiscountCountController,
+                    enabled: !_readOnly,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: _compactDecoration(hint: 'Count'),
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                    onChanged: (v) {
+                      setState(() {
+                        _config.bulkDiscountMinCount =
+                            int.tryParse(v.trim()) ?? 0;
+                      });
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _feeMoneyField(
+                  label: 'Fee per participant',
+                  controller: _bulkDiscountFeeController,
+                  onAmount: (value) => _config.bulkDiscountFeeAmount = value,
+                ),
+              ),
+            ],
+          ),
+          if (showBreakdown && feeCtrl != null)
+            _buildFeeBreakdown(
+              primary: primary,
+              feeCtrl: feeCtrl,
+              storedAmount: amount,
+              includePlatformFee: includePlatformFee,
+            ),
+        ] else
+          Text(
+            'Turn this on to set the dates, minimum count, and discounted fee.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+          ),
+      ],
+    );
+  }
+
+  Widget? _buildSharedFeeFooter({
+    required Color primary,
+    required bool isOnDemand,
+    required bool showBreakdown,
+    required CompetitionController? feeCtrl,
+    required bool includePlatformFee,
+  }) {
+    if (!isOnDemand || feeCtrl == null) return null;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(8, 2, 16, 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F8F8),
+        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+      ),
+      child: Row(
+        children: [
+          Checkbox(
+            value: includePlatformFee,
+            onChanged: _readOnly
+                ? null
+                : (value) => _toggleIncludePlatformFee(value ?? false),
+            activeColor: primary,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+          ),
+          const Text(
+            'Include fee',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1F2937),
+            ),
+          ),
+          const Spacer(),
+          if (showBreakdown)
+            Obx(() {
+              final gatewayPct =
+                  feeCtrl.onDemandPaymentGatewayFeePercent.value;
+              final platformPct = feeCtrl.onDemandPlatformFeePercent.value;
+              return Text(
+                'Platform ${platformPct.toStringAsFixed(1)}%  ·  Gateway ${gatewayPct.toStringAsFixed(1)}%',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade600,
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _feeMoneyField({
+    required String label,
+    required TextEditingController controller,
+    required ValueChanged<double> onAmount,
+  }) {
+    return _labeledField(
+      label: label,
+      child: TextFormField(
+        controller: controller,
+        enabled: !_readOnly,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+        ],
+        decoration: _compactDecoration(prefixText: '₹ '),
+        style: const TextStyle(fontWeight: FontWeight.w900),
+        onChanged: (v) {
+          setState(() => onAmount(double.tryParse(v.trim()) ?? 0));
+        },
+      ),
+    );
+  }
+
+  String _feeNavAmount(double value) {
+    if (value <= 0) return 'Not set';
+    return '₹${_moneyFieldText(value)}';
+  }
+
+  String _offerRangeLabel(String? from, String? to) {
+    final hasFrom = from != null && from.isNotEmpty;
+    final hasTo = to != null && to.isNotEmpty;
+    if (!hasFrom && !hasTo) return 'Set dates';
+    if (!hasFrom) return 'To ${_displayOfferDate(to)}';
+    if (!hasTo) return 'From ${_displayOfferDate(from)}';
+    return '${_displayOfferDate(from)} – ${_displayOfferDate(to)}';
+  }
+
+  String _bulkNavSubtitle() {
+    final count = int.tryParse(_bulkDiscountCountController.text.trim()) ??
+        _config.bulkDiscountMinCount;
+    final amount = _feeNavAmount(
+      double.tryParse(_bulkDiscountFeeController.text.trim()) ??
+          _config.bulkDiscountFeeAmount,
+    );
+    if (count > 0) return 'Min $count · $amount';
+    return amount;
+  }
+
+  /// From/To pair for an offer (early bird / bulk). "To" can never be
+  /// picked before "From"; picking a later "From" clears an invalid "To".
+  List<Widget> _offerDateRangeFields({
+    required String? from,
+    required String? to,
+    required ValueChanged<String> onFrom,
+    required ValueChanged<String?> onTo,
+  }) {
+    final fromDate = _parseOfferDate(from);
+    final toDate = _parseOfferDate(to);
+    final rangeInvalid =
+        fromDate != null && toDate != null && toDate.isBefore(fromDate);
+    return [
+      Expanded(
+        child: _offerDateField(
+          label: 'From',
+          value: from,
+          onPicked: (value) {
+            onFrom(value);
+            final newFrom = _parseOfferDate(value);
+            final currentTo = _parseOfferDate(to);
+            if (newFrom != null &&
+                currentTo != null &&
+                currentTo.isBefore(newFrom)) {
+              onTo(null);
+            }
+          },
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: _offerDateField(
+          label: 'To',
+          value: to,
+          minDate: fromDate,
+          errorText: rangeInvalid ? 'Must be on or after From date' : null,
+          onPicked: onTo,
+        ),
+      ),
+    ];
+  }
+
+  Widget _offerDateField({
+    required String label,
+    required String? value,
+    required ValueChanged<String> onPicked,
+    DateTime? minDate,
+    String? errorText,
+  }) {
+    return _labeledField(
+      label: label,
+      child: InkWell(
+        onTap: _readOnly
+            ? null
+            : () async {
+                final firstDate = minDate ?? DateTime(2020);
+                final lastDate = DateTime(2100);
+                var initial = _parseOfferDate(value) ?? DateTime.now();
+                if (initial.isBefore(firstDate)) initial = firstDate;
+                if (initial.isAfter(lastDate)) initial = lastDate;
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: initial,
+                  firstDate: firstDate,
+                  lastDate: lastDate,
+                );
+                if (picked == null) return;
+                final month = picked.month.toString().padLeft(2, '0');
+                final day = picked.day.toString().padLeft(2, '0');
+                onPicked('${picked.year}-$month-$day');
+              },
+        child: InputDecorator(
+          decoration: _compactDecoration(
+            hint: 'Select date',
+            suffixIcon: const Icon(Icons.calendar_today, size: 18),
+          ).copyWith(errorText: errorText, errorMaxLines: 2),
+          child: Text(
+            _displayOfferDate(value),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: value == null || value.isEmpty
+                  ? Colors.grey.shade600
+                  : Colors.black,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String? _applyAndValidateFeeOffers() {
+    if (_config.earlyBirdEnabled) {
+      final dates = _validateOfferDates(
+        'Early Bird',
+        _config.earlyBirdFrom,
+        _config.earlyBirdTo,
+      );
+      if (dates != null) {
+        _selectedFeePanel = _FeePanel.earlyBird;
+        return dates;
+      }
+      final amountError = _readOfferAmount(
+        'Early bird fee',
+        _earlyBirdFeeController.text,
+        (value) => _config.earlyBirdFeeAmount = value,
+      );
+      if (amountError != null) {
+        _selectedFeePanel = _FeePanel.earlyBird;
+        return amountError;
+      }
+    } else {
+      _config.earlyBirdFeeAmount =
+          double.tryParse(_earlyBirdFeeController.text.trim()) ??
+              _config.earlyBirdFeeAmount;
+    }
+
+    if (_config.bulkDiscountEnabled) {
+      final dates = _validateOfferDates(
+        'Bulk registration discount',
+        _config.bulkDiscountFrom,
+        _config.bulkDiscountTo,
+      );
+      if (dates != null) {
+        _selectedFeePanel = _FeePanel.bulk;
+        return dates;
+      }
+      final count =
+          int.tryParse(_bulkDiscountCountController.text.trim());
+      if (count == null || count < 1) {
+        _selectedFeePanel = _FeePanel.bulk;
+        return 'Bulk registration discount count must be at least 1';
+      }
+      _config.bulkDiscountMinCount = count;
+      final amountError = _readOfferAmount(
+        'Bulk fee',
+        _bulkDiscountFeeController.text,
+        (value) => _config.bulkDiscountFeeAmount = value,
+      );
+      if (amountError != null) {
+        _selectedFeePanel = _FeePanel.bulk;
+        return amountError;
+      }
+    } else {
+      _config.bulkDiscountMinCount =
+          int.tryParse(_bulkDiscountCountController.text.trim()) ??
+              _config.bulkDiscountMinCount;
+      _config.bulkDiscountFeeAmount =
+          double.tryParse(_bulkDiscountFeeController.text.trim()) ??
+              _config.bulkDiscountFeeAmount;
+    }
+    return null;
+  }
+
+  String? _validateOfferDates(String label, String? from, String? to) {
+    final start = _parseOfferDate(from);
+    final end = _parseOfferDate(to);
+    if (start == null || end == null) {
+      return '$label needs a from date and a to date';
+    }
+    if (end.isBefore(start)) {
+      return '$label to date must be on or after the from date';
+    }
+    return null;
+  }
+
+  String? _readOfferAmount(
+    String label,
+    String raw,
+    ValueChanged<double> assign,
+  ) {
+    final value = double.tryParse(raw.trim());
+    if (value == null || value < 0) {
+      return '$label is required';
+    }
+    assign(value);
+    return null;
+  }
+
+  DateTime? _parseOfferDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final parts = raw.trim().split('-');
+    if (parts.length < 3) return null;
+    final year = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final day = int.tryParse(parts[2]);
+    if (year == null || month == null || day == null) return null;
+    return DateTime(year, month, day);
+  }
+
+  String _displayOfferDate(String? raw) {
+    final date = _parseOfferDate(raw);
+    if (date == null) return 'Select date';
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    return '$day/$month/${date.year}';
+  }
+
+  String _moneyFieldText(double value) {
+    if (value == 0) return '0';
+    return value.toStringAsFixed(
+      value.truncateToDouble() == value ? 0 : 2,
     );
   }
 

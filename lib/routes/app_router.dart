@@ -65,6 +65,24 @@ class AppRouter {
     }
   }
 
+  /// Jury users are identified by role, the same rule login uses. Not by the
+  /// SHOW_JURY_SCREEN permission: organization admins are usually granted every
+  /// permission, and treating them as jury caused a redirect loop between
+  /// /jury/scoring and /organization/complete.
+  static bool _isJuryFromStorage() {
+    final userJson = StorageService.getString(AppConstants.userKey);
+    if (userJson == null || userJson.isEmpty) return false;
+    try {
+      final user = UserManagementModel.fromJson(
+        jsonDecode(userJson) as Map<String, dynamic>,
+      );
+      final type = (user.userTypeName ?? user.type).trim().toUpperCase();
+      return type.contains('JURY');
+    } catch (_) {
+      return false;
+    }
+  }
+
   static bool _requiresMandatoryOrganizationUpdate() {
     return StorageService.getBool(AppConstants.orgMandatoryUpdateRequiredKey) ==
         true;
@@ -112,11 +130,16 @@ class AppRouter {
         AppRoutes.juryLogin,
         AppRoutes.about,
         AppRoutes.contact,
+        AppRoutes.registerOrganization,
       ];
 
       // Check if current route is public
+      // Match whole path segments only. A plain startsWith let the splash route
+      // ('/') match every location, so every route was treated as public.
       final isPublicRoute = publicRoutes.any(
-        (route) => location == route || location.startsWith(route),
+        (route) =>
+            location == route ||
+            (route != AppRoutes.splash && location.startsWith('$route/')),
       );
 
       // Public competition registration route is allowed without auth.
@@ -165,8 +188,7 @@ class AppRouter {
                   .toSet();
           bool hasKey(String k) => keys.contains(k.trim().toUpperCase());
 
-          // "Jury mode" is permission-driven now.
-          final isJury = hasKey('SHOW_JURY_SCREEN');
+          final isJury = _isJuryFromStorage();
 
           // If jury user, force them to jury scoring screen (unless on public/auth routes).
           if (isJury &&
@@ -185,11 +207,16 @@ class AppRouter {
           }
 
           // Super admin with incomplete organization details: lock to org complete only.
+          // Public registration deep links stay reachable (share / QR / new tab).
           final isOrgCompleteRoute = location == AppRoutes.organizationComplete ||
               location.startsWith(AppRoutes.organizationComplete);
           if (_requiresMandatoryOrganizationUpdate() &&
               _isBranchAdminFromStorage() &&
-              !isOrgCompleteRoute) {
+              !isOrgCompleteRoute &&
+              !isRegister &&
+              !isLegal &&
+              !isPublicCompetitions &&
+              !isHomeRoute) {
             return AppRoutes.organizationComplete;
           }
 
@@ -200,7 +227,11 @@ class AppRouter {
           if (!_requiresMandatoryOrganizationUpdate() &&
               _requiresFirstCompetition() &&
               _isBranchAdminFromStorage() &&
-              !isCompetitionCreateRoute) {
+              !isCompetitionCreateRoute &&
+              !isRegister &&
+              !isLegal &&
+              !isPublicCompetitions &&
+              !isHomeRoute) {
             return AppRoutes.createCompetition;
           }
 
@@ -348,17 +379,24 @@ class AppRouter {
         },
       ),
 
-      // User-facing participant registration by competition (anyone can access)
+      // User-facing participant registration by opaque registration code
       GoRoute(
         path: AppRoutes.registerCompetition,
         name: 'register-competition',
         builder: (context, state) {
-          final competitionId = state.pathParameters['competitionId'] ?? '';
-          if (competitionId.isEmpty) {
+          final registrationCode =
+              state.pathParameters['registrationCode'] ?? '';
+          if (registrationCode.isEmpty) {
             return const HomeScreen();
           }
+          final editRegistrationId =
+              state.uri.queryParameters['edit']?.trim();
           return UserCompetitionRegistrationScreen(
-            competitionId: competitionId,
+            registrationCode: registrationCode,
+            editRegistrationId: (editRegistrationId != null &&
+                    editRegistrationId.isNotEmpty)
+                ? editRegistrationId
+                : null,
           );
         },
       ),
@@ -377,79 +415,126 @@ class AppRouter {
         ),
       ),
 
-      // Admin
-      GoRoute(
-        path: AppRoutes.adminDashboard,
-        name: 'admin-dashboard',
-        builder: (context, state) => const AdminDashboardScreen(),
-      ),
-      GoRoute(
-        path: AppRoutes.userManagement,
-        name: 'user-management',
-        pageBuilder: (context, state) =>
-            _noTransitionPage(state, const UserManagementScreen()),
+      // Admin sidebar destinations stay mounted (IndexedStack) so typed text and
+      // the caret survive switching left-menu tabs.
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) => navigationShell,
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.adminDashboard,
+                name: 'admin-dashboard',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const AdminDashboardScreen()),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.createCompetition,
+                name: 'create-competition',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const CreateCompetitionScreen()),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.userManagement,
+                name: 'user-management',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const UserManagementScreen()),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.participantManagement,
+                name: 'participant-management',
+                pageBuilder: (context, state) => _noTransitionPage(
+                  state,
+                  const ParticipantManagementScreen(),
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.schoolsList,
+                name: 'schools-list',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const SchoolsScreen()),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.reports,
+                name: 'reports',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const ReportsScreen()),
+                routes: [
+                  GoRoute(
+                    path: 'registration/:registrationId',
+                    name: 'participant-registration-details',
+                    pageBuilder: (context, state) {
+                      final registrationId =
+                          state.pathParameters['registrationId'] ?? '';
+                      final participantName =
+                          state.uri.queryParameters['name'];
+                      final competitionName =
+                          state.uri.queryParameters['competition'];
+                      final registrationNo =
+                          state.uri.queryParameters['regNo'];
+                      return _noTransitionPage(
+                        state,
+                        ParticipantRegistrationDetailsScreen(
+                          registrationId: registrationId,
+                          participantName: participantName,
+                          competitionName: competitionName,
+                          registrationNo: registrationNo,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.settings,
+                name: 'settings',
+                pageBuilder: (context, state) => _noTransitionPage(
+                  state,
+                  SettingsScreen(initialTab: state.uri.queryParameters['tab']),
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.sponsors,
+                name: 'sponsors',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const SponsorsScreen()),
+              ),
+            ],
+          ),
+        ],
       ),
       GoRoute(
         path: AppRoutes.usersList,
         name: 'users-list',
         builder: (context, state) => const UsersListScreen(),
-      ),
-      GoRoute(
-        path: AppRoutes.createCompetition,
-        name: 'create-competition',
-        pageBuilder: (context, state) =>
-            _noTransitionPage(state, const CreateCompetitionScreen()),
-      ),
-      GoRoute(
-        path: AppRoutes.participantManagement,
-        name: 'participant-management',
-        pageBuilder: (context, state) =>
-            _noTransitionPage(state, const ParticipantManagementScreen()),
-      ),
-      GoRoute(
-        path: AppRoutes.schoolsList,
-        name: 'schools-list',
-        pageBuilder: (context, state) =>
-            _noTransitionPage(state, const SchoolsScreen()),
-      ),
-      GoRoute(
-        path: AppRoutes.reports,
-        name: 'reports',
-        pageBuilder: (context, state) =>
-            _noTransitionPage(state, const ReportsScreen()),
-        routes: [
-          GoRoute(
-            path: 'registration/:registrationId',
-            name: 'participant-registration-details',
-            pageBuilder: (context, state) {
-              final registrationId =
-                  state.pathParameters['registrationId'] ?? '';
-              final participantName = state.uri.queryParameters['name'];
-              final competitionName = state.uri.queryParameters['competition'];
-              final registrationNo = state.uri.queryParameters['regNo'];
-              return _noTransitionPage(
-                state,
-                ParticipantRegistrationDetailsScreen(
-                  registrationId: registrationId,
-                  participantName: participantName,
-                  competitionName: competitionName,
-                  registrationNo: registrationNo,
-                ),
-              );
-            },
-          ),
-        ],
-      ),
-      GoRoute(
-        path: AppRoutes.settings,
-        name: 'settings',
-        pageBuilder: (context, state) =>
-            _noTransitionPage(state, const SettingsScreen()),
-      ),
-      GoRoute(
-        path: AppRoutes.sponsors,
-        name: 'sponsors',
-        builder: (context, state) => const SponsorsScreen(),
       ),
 
       GoRoute(
@@ -471,6 +556,12 @@ class AppRouter {
         path: AppRoutes.organizationSetup,
         name: 'organization-setup',
         builder: (context, state) => const OrganizationSetupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.registerOrganization,
+        name: 'register-organization',
+        builder: (context, state) =>
+            const OrganizationSetupScreen(isPublicRegistration: true),
       ),
       GoRoute(
         path: AppRoutes.organizationUpdate,

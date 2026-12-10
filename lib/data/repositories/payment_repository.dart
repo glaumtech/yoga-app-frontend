@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+
 import '../../core/constants/app_constants.dart';
 import '../../services/api_service.dart';
 import '../models/api_response.dart';
@@ -17,6 +19,63 @@ class PaymentRepository {
       apiType: APIType.aGet,
     );
     return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> getPaymentSettings() async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentSettings,
+      apiType: APIType.aGet,
+    );
+    return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> updatePaymentSettings({
+    required double asanasMaintenanceFee,
+    required double challengeMaintenanceFee,
+    required bool extraFeeIncludedForCompetition,
+    required double paymentGatewayFeePercent,
+    required double platformFeePercent,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentSettings,
+      apiType: APIType.aPut,
+      body: {
+        'asanasMaintenanceFee': asanasMaintenanceFee,
+        'challengeMaintenanceFee': challengeMaintenanceFee,
+        'extraFeeIncludedForCompetition': extraFeeIncludedForCompetition,
+        'paymentGatewayFeePercent': paymentGatewayFeePercent,
+        'platformFeePercent': platformFeePercent,
+      },
+    );
+    return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<List<Map<String, dynamic>>>> getPaymentSettingsHistory() async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentSettingsHistory,
+      apiType: APIType.aGet,
+    );
+    if (!response.success) {
+      return ApiResponse<List<Map<String, dynamic>>>(
+        success: false,
+        message: response.message,
+        statusCode: response.statusCode,
+      );
+    }
+    final items = <Map<String, dynamic>>[];
+    final raw = response.data;
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          items.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+    return ApiResponse<List<Map<String, dynamic>>>(
+      success: true,
+      data: items,
+      statusCode: response.statusCode,
+    );
   }
 
   Future<ApiResponse<List<SubscriptionModeModel>>> listSubscriptionModes({
@@ -192,11 +251,36 @@ class PaymentRepository {
   Future<PaymentOrderModel> createRegistrationCheckoutOrder({
     required int competitionId,
     required int categoryId,
+    bool spotRegistration = false,
+    int? bulkCategoryCount,
+    String? categoryMode,
+    int? participantCount,
   }) async {
     final response = await createApiOrder(
       purpose: registrationTicketPurpose,
       competitionId: competitionId,
       categoryId: categoryId,
+      spotRegistration: spotRegistration,
+      bulkCategoryCount: bulkCategoryCount,
+      categoryMode: categoryMode,
+      participantCount: participantCount,
+    );
+    if (!response.success || response.data == null) {
+      throw Exception(response.message ?? 'Failed to create registration payment order');
+    }
+    return PaymentOrderModel.fromJson(response.data!);
+  }
+
+  Future<PaymentOrderModel> createBulkRegistrationCheckoutOrder({
+    required int competitionId,
+    required List<Map<String, dynamic>> lines,
+    bool spotRegistration = false,
+  }) async {
+    final response = await createApiOrder(
+      purpose: registrationTicketPurpose,
+      competitionId: competitionId,
+      spotRegistration: spotRegistration,
+      lines: lines,
     );
     if (!response.success || response.data == null) {
       throw Exception(response.message ?? 'Failed to create registration payment order');
@@ -324,14 +408,36 @@ class PaymentRepository {
     String? purpose,
     String? currency,
     String? receipt,
+    bool? hasAsanas,
+    bool? hasChallenge,
+    bool? spotRegistration,
+    int? bulkCategoryCount,
+    String? categoryMode,
+    int? participantCount,
+    List<Map<String, dynamic>>? lines,
   }) async {
     final body = <String, dynamic>{};
     if (amountPaise != null) body['amount'] = amountPaise;
     if (competitionId != null) body['competitionId'] = competitionId;
     if (categoryId != null) body['categoryId'] = categoryId;
+    if (spotRegistration != null) body['spotRegistration'] = spotRegistration;
+    if (bulkCategoryCount != null) {
+      body['bulkCategoryCount'] = bulkCategoryCount;
+    }
+    if (participantCount != null && participantCount > 1) {
+      body['participantCount'] = participantCount;
+    }
+    if (lines != null && lines.isNotEmpty) {
+      body['lines'] = lines;
+    }
+    if (categoryMode != null && categoryMode.trim().isNotEmpty) {
+      body['categoryMode'] = categoryMode.trim();
+    }
     if (purpose != null && purpose.trim().isNotEmpty) {
       body['purpose'] = purpose.trim();
     }
+    if (hasAsanas != null) body['hasAsanas'] = hasAsanas;
+    if (hasChallenge != null) body['hasChallenge'] = hasChallenge;
     if (currency != null && currency.trim().isNotEmpty) {
       body['currency'] = currency.trim();
     }
@@ -398,6 +504,115 @@ class PaymentRepository {
         'razorpay_payment_id': paymentId,
         'razorpay_signature': signature,
       },
+    );
+    return _mapDataResponse(response);
+  }
+
+  /// Save-first: one Razorpay order for registrations that are already saved.
+  Future<PaymentOrderModel> createPendingRegistrationOrder({
+    required List<int> registrationIds,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentRegistrationPendingOrder,
+      apiType: APIType.aPost,
+      body: {'registrationIds': registrationIds},
+    );
+    final mapped = _mapDataResponse(response);
+    if (!mapped.success || mapped.data == null) {
+      throw Exception(
+        mapped.message ?? 'Failed to create registration payment order',
+      );
+    }
+    return PaymentOrderModel.fromJson(mapped.data!);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> confirmPendingRegistrationPayment({
+    required String orderId,
+    required String paymentId,
+    required String signature,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentRegistrationConfirm,
+      apiType: APIType.aPost,
+      body: {
+        'razorpay_order_id': orderId,
+        'razorpay_payment_id': paymentId,
+        'razorpay_signature': signature,
+      },
+    );
+    return _mapDataResponse(response);
+  }
+
+  /// Server asks Razorpay whether [orderId] was captured and applies it if so.
+  Future<ApiResponse<Map<String, dynamic>>> reconcileOrder(String orderId) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: EndPoints.paymentReconcile,
+      apiType: APIType.aPost,
+      body: {'orderId': orderId},
+    );
+    return _mapDataResponse(response);
+  }
+
+  // ------------------------------------------------ admin: pending payments
+
+  Future<ApiResponse<Map<String, dynamic>>> listPendingPayments({
+    int? competitionId,
+    int? organizationId,
+  }) async {
+    final params = <String>[
+      if (competitionId != null) 'competitionId=$competitionId',
+      if (organizationId != null) 'organizationId=$organizationId',
+    ];
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
+    final response = await _apiService.getResponse<dynamic>(
+      url: '${EndPoints.pendingPayments}$query',
+      apiType: APIType.aGet,
+    );
+    return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> checkPendingPayment({
+    required bool competition,
+    required int id,
+  }) async {
+    final response = await _apiService.getResponse<dynamic>(
+      url: competition
+          ? EndPoints.pendingPaymentCompetitionCheck(id)
+          : EndPoints.pendingPaymentRegistrationCheck(id),
+      apiType: APIType.aPost,
+    );
+    return _mapDataResponse(response);
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> enablePendingPayment({
+    required bool competition,
+    required int id,
+    String? reference,
+    String? note,
+    List<int>? proofBytes,
+    String? proofFileName,
+  }) async {
+    final fields = <String, String>{};
+    if (reference != null && reference.trim().isNotEmpty) {
+      fields['reference'] = reference.trim();
+    }
+    if (note != null && note.trim().isNotEmpty) {
+      fields['note'] = note.trim();
+    }
+    http.MultipartFile? file;
+    if (proofBytes != null && proofBytes.isNotEmpty) {
+      file = http.MultipartFile.fromBytes(
+        'proof',
+        proofBytes,
+        filename: proofFileName ?? 'payment-proof.jpg',
+      );
+    }
+    final response = await _apiService.postMultipart<dynamic>(
+      url: competition
+          ? EndPoints.pendingPaymentCompetitionEnable(id)
+          : EndPoints.pendingPaymentRegistrationEnable(id),
+      fields: fields,
+      file: file,
     );
     return _mapDataResponse(response);
   }

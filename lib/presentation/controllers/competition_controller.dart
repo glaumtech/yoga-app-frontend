@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:get/get.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/constants/championship_style.dart';
 import '../../core/utils/storage_service.dart';
@@ -28,6 +29,9 @@ import '../../data/models/subscription_mode_model.dart';
 import '../../data/models/subscription_package_model.dart';
 import '../../data/repositories/payment_repository.dart';
 import '../../services/razorpay_checkout_service.dart';
+import '../../data/models/google_drive_models.dart';
+import '../../data/repositories/google_drive_repository.dart';
+import '../screens/competitions/widgets/google_drive_connect_flow.dart';
 import '../widgets/pinned_scroll_views.dart';
 
 enum BrochureFileKind { image, pdf, unknown }
@@ -113,6 +117,12 @@ class CompetitionController extends GetxController {
   void _notifySuccess(String message) {
     SnackbarHelper.showSuccessMessage(message);
   }
+
+  /// Maximum event length (start..end inclusive): 120 days (~4 months).
+  static const int maxEventDurationDays = 120;
+
+  /// "Display ad from" may begin at most this many months before event start.
+  static const int maxDisplayAdLeadMonths = 3;
 
   /// Section keys used to scroll when non-FormField checks fail on submit.
   final GlobalKey competitionNameFieldKey = GlobalKey();
@@ -298,12 +308,31 @@ class CompetitionController extends GetxController {
       scrollToSection(brochureSectionKey);
       return true;
     }
+    if (validateGoogleDriveFolderForSubmit() != null) {
+      scrollToSection(brochureSectionKey);
+      return true;
+    }
     return false;
   }
 
   final competitionNameController = TextEditingController();
   final descriptionController = TextEditingController();
   final addressController = TextEditingController();
+
+  /// Survives Flutter web TextField remount/dispose, which can wipe controllers.
+  String _draftCompetitionName = '';
+  String _draftDescription = '';
+  String _draftAddress = '';
+  String _draftBestSchoolAwardMinParticipants = '';
+  bool _isApplyingDraftText = false;
+
+  /// After the form unmounts, Flutter web often emits `onChanged('')` during
+  /// TextField dispose. That must not overwrite drafts captured moments earlier.
+  bool _draftCaptureSuspended = false;
+
+  /// After drafts are re-applied, Flutter web may emit focused `onChanged('')`
+  /// and wipe every field except the one that "wins" the focus race.
+  DateTime? _ignoreEmptyDraftUntil;
 
   // Observable state
   final RxBool isLoading = false.obs;
@@ -361,6 +390,8 @@ class CompetitionController extends GetxController {
   final RxBool isOnDemandOrg = true.obs;
   final RxBool isLoadingOnDemandContext = false.obs;
   final RxInt onDemandMaintenanceFeePaise = 0.obs;
+  final RxInt onDemandAsanasFeePaise = 500000.obs;
+  final RxInt onDemandChallengeFeePaise = 100000.obs;
   final RxDouble onDemandPaymentGatewayFeePercent = 3.0.obs;
   final RxDouble onDemandPlatformFeePercent = 3.0.obs;
   final RxBool onDemandExtraFeeForCompetition = true.obs;
@@ -369,14 +400,19 @@ class CompetitionController extends GetxController {
   final RxString organizationPaymentModel =
       SubscriptionCatalogFilter.onDemandModeKey.obs;
   final RxBool isProcessingCompetitionPayment = false.obs;
+  final RxBool maintenancePaidAsanas = false.obs;
+  final RxBool maintenancePaidChallenge = false.obs;
 
-  /// On Demand only: new competitions require maintenance payment before save.
-  bool get requiresPrepaidCompetitionPayment => !isEditMode.value;
+  /// On Demand: pay when creating, or when edit adds a format that is not paid yet.
+  bool get requiresPrepaidCompetitionPayment {
+    if (isViewMode.value || !isOnDemandOrg.value) return false;
+    return unpaidAsanasForPayment || unpaidChallengeForPayment;
+  }
 
   String get createCompetitionButtonLabel =>
       requiresPrepaidCompetitionPayment
           ? 'Pay and Finalize'
-          : 'Finalize';
+          : (isEditMode.value ? 'Save changes' : 'Finalize');
 
   // Search controller and debounce
   final TextEditingController searchController = TextEditingController();
@@ -395,6 +431,11 @@ class CompetitionController extends GetxController {
   final Rx<TimeOfDay?> eventStartTime = Rx<TimeOfDay?>(null);
   final Rx<TimeOfDay?> eventEndTime = Rx<TimeOfDay?>(null);
   final Rx<DateTime?> displayAdFrom = Rx<DateTime?>(null);
+
+  /// Set while the Create form holds a renewal of an existing competition:
+  /// saving links the new competition to it so its end-date reminder stops.
+  final Rxn<int> renewingFromCompetitionId = Rxn<int>();
+  final RxString renewingFromCompetitionName = ''.obs;
   final RxBool publishResultNow = false.obs;
   final Rx<TimeOfDay?> resultsPublishTime = Rx<TimeOfDay?>(null);
   final RxBool spotRegistration = false.obs;
@@ -402,13 +443,24 @@ class CompetitionController extends GetxController {
       Rx<ChampionshipStyle?>(ChampionshipStyle.separateCategory);
   /// ONLINE | OFFLINE
   final RxString competitionMode = 'OFFLINE'.obs;
-  final TextEditingController googleDriveFolderUrlController =
-      TextEditingController();
-  final RxString googleDriveServiceAccountEmail = ''.obs;
-  final RxBool googleDriveServerConfigured = false.obs;
+  /// Google Drive for participant videos ("Google Drive for video uploads").
+  /// Everything is resolved by the backend for the signed-in organizer:
+  /// [googleDriveStatus] holds the competition's Drive, the organizer's
+  /// connections and whether the platform integration is ready.
+  final Rxn<GoogleDriveStatus> googleDriveStatus = Rxn<GoogleDriveStatus>();
+  final RxBool isLoadingGoogleDriveStatus = false.obs;
+  final RxString googleDriveStatusError = ''.obs;
 
-  /// Server explanation when Drive uploads cannot run at all.
-  final RxString googleDriveServerReason = ''.obs;
+  /// Create mode: the Drive chosen in the Connect dialog. Its competition
+  /// folder is created and assigned when the competition is saved.
+  final Rxn<GoogleDriveConnectionInfo> pendingGoogleDriveConnection =
+      Rxn<GoogleDriveConnectionInfo>();
+  final RxBool isDisconnectingGoogleDrive = false.obs;
+  final RxnBool googleDriveConnectionOk = RxnBool();
+  final RxString googleDriveConnectionMessage = ''.obs;
+  final GoogleDriveRepository _driveRepository = GoogleDriveRepository();
+  int _googleDriveStatusRequest = 0;
+
   /// Per-category Asanas/Challenge drafts for the redesigned create flow.
   final RxList<CompetitionCategoryConfigModel> categoryConfigDrafts =
       <CompetitionCategoryConfigModel>[].obs;
@@ -713,6 +765,112 @@ class CompetitionController extends GetxController {
 
   final RxBool isLoadingRegistrationCompetition = false.obs;
 
+  /// Loads full competition data for the public registration form by opaque code.
+  /// Returns the resolved competition id, or null if the link is invalid.
+  Future<String?> ensureCompetitionLoadedForRegistrationCode(
+    String registrationCode,
+  ) async {
+    final code = registrationCode.trim();
+    if (code.isEmpty) return null;
+
+    final fromHome = homeCompetitions.firstWhereOrNull(
+      (c) => (c.registrationCode?.trim() ?? '') == code,
+    );
+    if (fromHome?.id != null) {
+      final id = fromHome!.id.toString();
+      await ensureCompetitionLoadedForRegistration(id);
+      return id;
+    }
+
+    isLoadingRegistrationCompetition.value = true;
+    try {
+      final response =
+          await _repository.getCompetitionByRegistrationCode(code);
+      if (response.success && response.data != null) {
+        final competition = response.data!;
+        _upsertCompetition(competition);
+        _syncCategoryIncludeFeeFromModel(competition);
+        _upsertHomeFromCompetition(competition);
+        return competition.id;
+      }
+    } catch (e) {
+      print('Error loading competition by registration code: $e');
+    } finally {
+      isLoadingRegistrationCompetition.value = false;
+    }
+    return null;
+  }
+
+  void _upsertHomeFromCompetition(CompetitionModel competition) {
+    final id = int.tryParse(competition.id ?? '');
+    if (id == null) return;
+    final index = homeCompetitions.indexWhere((c) => c.id == id);
+    if (index >= 0) {
+      final existing = homeCompetitions[index];
+      homeCompetitions[index] = HomeCompetitionModel(
+        id: existing.id,
+        competitionName: existing.competitionName.isNotEmpty
+            ? existing.competitionName
+            : competition.competitionName,
+        description: existing.description.isNotEmpty
+            ? existing.description
+            : competition.description,
+        address: existing.address.isNotEmpty
+            ? existing.address
+            : competition.address,
+        eventStartDate: existing.eventStartDate,
+        eventEndDate: existing.eventEndDate,
+        eventEndTime: existing.eventEndTime,
+        publishResultNow: existing.publishResultNow,
+        resultsPublishDate: existing.resultsPublishDate,
+        resultsPublishTime: existing.resultsPublishTime,
+        displayAdFrom: existing.displayAdFrom,
+        categories: existing.categories.isNotEmpty
+            ? existing.categories
+            : (competition.categories ?? const []),
+        categoryAmounts: existing.categoryAmounts.isNotEmpty
+            ? existing.categoryAmounts
+            : (competition.categoryAmounts ?? const {}),
+        categoryModes: existing.categoryModes,
+        categoryExtraFeeIncluded: existing.categoryExtraFeeIncluded.isNotEmpty
+            ? existing.categoryExtraFeeIncluded
+            : (competition.categoryExtraFeeIncluded ?? const {}),
+        brochureUrl: existing.brochureUrl ?? competition.brochureUrl,
+        brochureFilePath: existing.brochureFilePath,
+        status: existing.status,
+        registrationCode:
+            competition.registrationCode ?? existing.registrationCode,
+        registrationUrl:
+            competition.registrationUrl ?? existing.registrationUrl,
+        participantsUrl: existing.participantsUrl,
+        paymentModel: existing.paymentModel,
+        allowedPaymentModes: existing.allowedPaymentModes,
+        manualPaymentUpiId: existing.manualPaymentUpiId,
+        manualPaymentQrUrl: existing.manualPaymentQrUrl,
+        maintenanceFeePaid: existing.maintenanceFeePaid,
+        registrationOpen: existing.registrationOpen,
+        hasPublicFeedback: existing.hasPublicFeedback,
+      );
+    } else {
+      homeCompetitions.add(
+        HomeCompetitionModel(
+          id: id,
+          competitionName: competition.competitionName,
+          description: competition.description,
+          address: competition.address,
+          categories: competition.categories ?? const [],
+          categoryAmounts: competition.categoryAmounts ?? const {},
+          categoryExtraFeeIncluded:
+              competition.categoryExtraFeeIncluded ?? const {},
+          brochureUrl: competition.brochureUrl,
+          registrationCode: competition.registrationCode,
+          registrationUrl: competition.registrationUrl,
+        ),
+      );
+    }
+    homeCompetitions.refresh();
+  }
+
   /// Loads full competition data for the public/admin registration form.
   /// Safe after logout: does not rely on a prior [loadCompetitions] admin list call.
   Future<void> ensureCompetitionLoadedForRegistration(
@@ -823,6 +981,8 @@ class CompetitionController extends GetxController {
       stageIds: existing?.stageIds,
       stages: existing?.stages,
       brochureUrl: home.brochureUrl ?? existing?.brochureUrl,
+      registrationCode: home.registrationCode ?? existing?.registrationCode,
+      registrationUrl: home.registrationUrl ?? existing?.registrationUrl,
     );
   }
 
@@ -847,22 +1007,6 @@ class CompetitionController extends GetxController {
     // Load options from API
     loadOptions();
     loadOnDemandContext();
-    loadGoogleDriveConfig();
-  }
-
-  Future<void> loadGoogleDriveConfig() async {
-    try {
-      final response = await _repository.getGoogleDriveConfig();
-      if (response.success && response.data != null) {
-        googleDriveServiceAccountEmail.value =
-            response.data!['serviceAccountEmail']?.toString() ?? '';
-        googleDriveServerConfigured.value = response.data!['configured'] == true;
-        googleDriveServerReason.value =
-            response.data!['reason']?.toString() ?? '';
-      }
-    } catch (_) {
-      // Hint text stays empty if the config endpoint is unavailable.
-    }
   }
 
   Future<void> loadOnDemandContext() async {
@@ -880,6 +1024,26 @@ class CompetitionController extends GetxController {
         onDemandMaintenanceFeePaise.value = feePaise is int
             ? feePaise
             : int.tryParse(feePaise?.toString() ?? '') ?? 0;
+        onDemandAsanasFeePaise.value = _parsePaise(
+          data['asanasMaintenanceFeeAmountPaise'],
+          onDemandAsanasFeePaise.value > 0 ? onDemandAsanasFeePaise.value : 500000,
+        );
+        onDemandChallengeFeePaise.value = _parsePaise(
+          data['challengeMaintenanceFeeAmountPaise'],
+          onDemandChallengeFeePaise.value > 0
+              ? onDemandChallengeFeePaise.value
+              : 100000,
+        );
+        // Prefer rupee fields when present so Decimal JSON values are not lost.
+        final asanasRupee = _parseRupeeToPaise(data['asanasMaintenanceFeeAmount']);
+        final challengeRupee =
+            _parseRupeeToPaise(data['challengeMaintenanceFeeAmount']);
+        if (asanasRupee != null) {
+          onDemandAsanasFeePaise.value = asanasRupee;
+        }
+        if (challengeRupee != null) {
+          onDemandChallengeFeePaise.value = challengeRupee;
+        }
         onDemandPaymentGatewayFeePercent.value =
             _parsePercent(data['paymentGatewayFeePercent'], 3.0);
         onDemandPlatformFeePercent.value =
@@ -897,6 +1061,13 @@ class CompetitionController extends GetxController {
     } finally {
       isLoadingOnDemandContext.value = false;
     }
+  }
+
+  int? _parseRupeeToPaise(dynamic raw) {
+    if (raw == null) return null;
+    final value = raw is num ? raw.toDouble() : double.tryParse(raw.toString());
+    if (value == null || value <= 0) return null;
+    return (value * 100).round();
   }
 
   void _syncCategoryPlatformFeeDefault() {
@@ -957,6 +1128,41 @@ class CompetitionController extends GetxController {
   }
 
   double _roundMoney(double value) => double.parse(value.toStringAsFixed(2));
+
+  /// Settings → Amount Configuration mapping for a category.
+  ({double amount, double spotAmount}) mappedAmountsFor(
+    int? categoryId, {
+    String? categoryName,
+  }) {
+    CompetitionOptionModel? option;
+    if (categoryId != null) {
+      option = categoryOptions.firstWhereOrNull((o) => o.id == categoryId);
+    }
+    if (option == null && categoryName != null && categoryName.trim().isNotEmpty) {
+      final name = categoryName.trim().toUpperCase();
+      option = categoryOptions.firstWhereOrNull(
+        (o) => o.name.trim().toUpperCase() == name,
+      );
+    }
+    final amount = option?.amount ?? 0;
+    final spot = (option?.spotAmount ?? 0) > 0 ? option!.spotAmount : amount;
+    return (amount: amount, spotAmount: spot);
+  }
+
+  void _applyMappedAmountsToSelection(int categoryId, {bool overwriteZero = true}) {
+    final mapped = mappedAmountsFor(categoryId);
+    final key = categoryId.toString();
+    final current = categoryAmounts[key] ?? 0;
+    final currentSpot = categorySpotAmounts[key] ?? 0;
+    if (overwriteZero || current <= 0) {
+      categoryAmounts[key] = current > 0 ? current : mapped.amount;
+    }
+    if (overwriteZero || currentSpot <= 0) {
+      categorySpotAmounts[key] =
+          currentSpot > 0 ? currentSpot : mapped.spotAmount;
+    }
+    _ensureCategoryIncludeFeeDefault(categoryId);
+  }
 
   /// Splits or totals a stored category amount based on include/exclude mode.
   ({
@@ -1026,10 +1232,18 @@ class CompetitionController extends GetxController {
   void _applyOnDemandDefaults() {
     isOnDemandOrg.value = true;
     organizationPaymentModel.value = SubscriptionCatalogFilter.onDemandModeKey;
+    onDemandAsanasFeePaise.value = 500000;
+    onDemandChallengeFeePaise.value = 100000;
     onDemandPaymentGatewayFeePercent.value = 3.0;
     onDemandPlatformFeePercent.value = 3.0;
     onDemandExtraFeeForCompetition.value = true;
     onDemandExtraFeeForParticipantReg.value = false;
+  }
+
+  int _parsePaise(dynamic raw, int fallback) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.round();
+    return int.tryParse(raw?.toString() ?? '') ?? fallback;
   }
 
   double _parsePercent(dynamic raw, double fallback) {
@@ -1055,11 +1269,46 @@ class CompetitionController extends GetxController {
     return baseAmount + gateway + platform;
   }
 
-  double maintenanceFeeRupees() =>
-      onDemandMaintenanceFeePaise.value / 100.0;
+  bool get hasAsanasCategoryDraft {
+    if (categoryConfigDrafts.isEmpty) {
+      return selectedCategoryIds.isNotEmpty;
+    }
+    return categoryConfigDrafts.any((c) => c.isAsanas);
+  }
+
+  bool get hasChallengeCategoryDraft =>
+      categoryConfigDrafts.any((c) => c.isChallenge);
+
+  bool get unpaidAsanasForPayment =>
+      hasAsanasCategoryDraft && !maintenancePaidAsanas.value;
+
+  bool get unpaidChallengeForPayment =>
+      hasChallengeCategoryDraft && !maintenancePaidChallenge.value;
+
+  double maintenanceFeeRupees() {
+    double base = 0;
+    if (unpaidAsanasForPayment) {
+      base += onDemandAsanasFeePaise.value / 100.0;
+    }
+    if (unpaidChallengeForPayment) {
+      base += onDemandChallengeFeePaise.value / 100.0;
+    }
+    return base;
+  }
+
+  ({double baseAmount, double feeAmount, double totalAmount})
+      competitionMaintenanceBreakdown() {
+    final base = maintenanceFeeRupees();
+    final total = calculateOnDemandTotalWithFees(base);
+    return (
+      baseAmount: _roundMoney(base),
+      feeAmount: _roundMoney(total - base),
+      totalAmount: _roundMoney(total),
+    );
+  }
 
   double calculateCompetitionMaintenanceTotal() =>
-      calculateOnDemandTotalWithFees(maintenanceFeeRupees());
+      competitionMaintenanceBreakdown().totalAmount;
 
   // Load all options (categories, prizes, stages, groups) from API
   Future<void> loadOptions() async {
@@ -1157,7 +1406,6 @@ class CompetitionController extends GetxController {
     competitionNameController.dispose();
     descriptionController.dispose();
     addressController.dispose();
-    googleDriveFolderUrlController.dispose();
     searchController.dispose();
     super.onClose();
   }
@@ -1219,11 +1467,123 @@ class CompetitionController extends GetxController {
     return 'Step 2 — Choose a plan';
   }
 
+  /// Competition ids whose maintenance payment is being processed (list UI).
+  final RxSet<String> competitionPaymentsInProgress = <String>{}.obs;
+
+  /// Pays the maintenance fee for an already-saved On Demand competition.
+  /// Returns true when the payment was confirmed (registration is now open).
+  Future<bool> _payForSavedCompetition({
+    required int competitionId,
+    required String description,
+  }) async {
+    if (isProcessingCompetitionPayment.value) return false;
+    isProcessingCompetitionPayment.value = true;
+    competitionPaymentsInProgress.add('$competitionId');
+    String? orderId;
+    Map<String, String>? paymentResult;
+    try {
+      final orderResponse =
+          await _paymentRepository.createMaintenanceOrder(competitionId);
+      if (!orderResponse.success || orderResponse.data == null) {
+        _notifyError(orderResponse.message ?? 'Failed to create payment order');
+        return false;
+      }
+      final order = orderResponse.data!;
+      orderId =
+          order['orderId']?.toString() ?? order['order_id']?.toString() ?? '';
+      final key = order['key']?.toString() ?? '';
+      final amount = order['amount'] is int
+          ? order['amount'] as int
+          : int.tryParse(order['amount']?.toString() ?? '') ?? 0;
+      final mockMode = order['mockMode'] == true;
+      if (orderId.isEmpty || amount <= 0) {
+        _notifyError('Invalid payment order details');
+        return false;
+      }
+      if (!mockMode && key.isEmpty) {
+        _notifyError('Payment gateway is not configured. Contact support.');
+        return false;
+      }
+
+      try {
+        paymentResult = await _razorpayCheckout.openCheckout(
+          keyId: key,
+          orderId: orderId,
+          amountPaise: amount,
+          description: description,
+          mockMode: mockMode,
+        );
+      } catch (e) {
+        final message = e.toString().replaceFirst('Exception: ', '');
+        final cancelled = message.toLowerCase().contains('cancelled');
+        await _paymentRepository.markPaymentFailed(
+          orderId: orderId,
+          reason: cancelled ? 'cancelled' : message,
+        );
+        return false;
+      }
+
+      final verifyResponse = await _paymentRepository.verifyMaintenancePayment(
+        competitionId: competitionId,
+        orderId: paymentResult['razorpay_order_id'] ?? orderId,
+        paymentId: paymentResult['razorpay_payment_id'] ?? '',
+        signature: paymentResult['razorpay_signature'] ?? '',
+      );
+      if (verifyResponse.success) return true;
+      // Confirmation failed (e.g. network): the money may still be captured.
+      return await _reconcileCompetitionOrder(orderId);
+    } catch (e) {
+      if (paymentResult != null && orderId != null && orderId.isNotEmpty) {
+        return await _reconcileCompetitionOrder(orderId);
+      }
+      return false;
+    } finally {
+      isProcessingCompetitionPayment.value = false;
+      competitionPaymentsInProgress.remove('$competitionId');
+      _razorpayCheckout.dispose();
+    }
+  }
+
+  Future<bool> _reconcileCompetitionOrder(String orderId) async {
+    try {
+      final response = await _paymentRepository.reconcileOrder(orderId);
+      return response.success && response.data?['captured'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// "Pay now" for a saved competition whose maintenance fee is still pending.
+  Future<bool> payPendingCompetition(CompetitionModel competition) async {
+    final id = int.tryParse(competition.id ?? '');
+    if (id == null) return false;
+    final paid = await _payForSavedCompetition(
+      competitionId: id,
+      description: competition.competitionName,
+    );
+    await loadCompetitions();
+    if (paid) {
+      _notifySuccess('Payment completed. Registration is now open.');
+    } else {
+      _notifyError(
+        'Payment is not completed. The competition stays saved. Try again, '
+        'or contact the admin with your payment proof.',
+      );
+    }
+    return paid;
+  }
+
   Future<String?> _completeOnDemandPaymentBeforeCreate({
     required String description,
   }) async {
+    if (!unpaidAsanasForPayment && !unpaidChallengeForPayment) {
+      _notifyError('Add at least one Asanas or Challenge category before payment');
+      return null;
+    }
     final orderResponse = await _paymentRepository.createApiOrder(
       purpose: PaymentRepository.onDemandCompetitionPurpose,
+      hasAsanas: unpaidAsanasForPayment,
+      hasChallenge: unpaidChallengeForPayment,
     );
     if (!orderResponse.success || orderResponse.data == null) {
       _notifyError(orderResponse.message ?? 'Failed to create payment order');
@@ -1646,7 +2006,11 @@ class CompetitionController extends GetxController {
 
   int? getStageIdByName(String name) {
     try {
-      final option = stageOptions.firstWhere((opt) => opt.name == name);
+      // Backend stores master names case-insensitively (e.g. "ALL" reuses "All").
+      final target = name.trim().toLowerCase();
+      final option = stageOptions.firstWhere(
+        (opt) => opt.name.trim().toLowerCase() == target,
+      );
       if (option.id == 0) {
         print(
           'getStageIdByName: Stage "$name" has invalid ID: ${option.id}. Available stages: ${stageOptions.map((e) => '${e.id}:${e.name}').toList()}',
@@ -1664,7 +2028,11 @@ class CompetitionController extends GetxController {
 
   int? getGroupIdByName(String name) {
     try {
-      final option = groupOptions.firstWhere((opt) => opt.name == name);
+      // Backend stores master names case-insensitively (e.g. "ALL" reuses "All").
+      final target = name.trim().toLowerCase();
+      final option = groupOptions.firstWhere(
+        (opt) => opt.name.trim().toLowerCase() == target,
+      );
       if (option.id == 0) {
         print(
           'getGroupIdByName: Group "$name" has invalid ID: ${option.id}. Available groups: ${groupOptions.map((e) => '${e.id}:${e.name}').toList()}',
@@ -1678,6 +2046,15 @@ class CompetitionController extends GetxController {
       );
       return null;
     }
+  }
+
+  /// Group id by name; reloads group/stage masters once when the cached list
+  /// is stale (e.g. a group added in the category wizard after options loaded).
+  Future<int?> resolveGroupIdByName(String name) async {
+    final cached = getGroupIdByName(name);
+    if (cached != null) return cached;
+    await Future.wait([reloadGroupOptions(), reloadStageOptions()]);
+    return getGroupIdByName(name);
   }
 
   // Helper methods to get name from ID
@@ -1743,6 +2120,9 @@ class CompetitionController extends GetxController {
     String competitionId,
     int categoryId, {
     bool spotRegistration = false,
+    int? bulkCategoryCount,
+    String? categoryMode,
+    bool applyOffers = true,
   }) {
     if (spotRegistration) {
       var spotFee = _feeFromAmountMap(
@@ -1766,18 +2146,70 @@ class CompetitionController extends GetxController {
           : Map<String, double>.from(categoryAmounts),
       categoryId,
     );
-    if (fee > 0) return fee;
+    if (fee <= 0) {
+      final home = homeCompetitions.firstWhereOrNull(
+        (c) => c.id?.toString() == competitionId,
+      );
+      fee = _feeFromAmountMap(home?.categoryAmounts, categoryId);
+    }
+    if (fee <= 0) {
+      final competition = competitions.firstWhereOrNull(
+        (c) => c.id == competitionId,
+      );
+      fee = _feeFromAmountMap(competition?.categoryAmounts, categoryId);
+    }
+    if (fee <= 0) {
+      final mapped = mappedAmountsFor(categoryId);
+      if (spotRegistration && mapped.spotAmount > 0) return mapped.spotAmount;
+      fee = mapped.amount;
+    }
+    if (spotRegistration || !applyOffers) return fee;
+    return _applyCategoryFeeOffers(
+      competitionId,
+      categoryId,
+      fee,
+      bulkCategoryCount: bulkCategoryCount,
+      categoryMode: categoryMode,
+    );
+  }
 
-    final home = homeCompetitions.firstWhereOrNull(
+  double _applyCategoryFeeOffers(
+    String competitionId,
+    int categoryId,
+    double onlineFee, {
+    int? bulkCategoryCount,
+    String? categoryMode,
+  }) {
+    final config = _categoryConfigForFee(
+      competitionId,
+      categoryId,
+      categoryMode: categoryMode,
+    );
+    if (config == null) return onlineFee;
+    return config.resolveDiscountedOnlineFee(
+      onlineFee,
+      bulkCategoryCount: bulkCategoryCount,
+    );
+  }
+
+  CompetitionCategoryConfigModel? _categoryConfigForFee(
+    String competitionId,
+    int categoryId, {
+    String? categoryMode,
+  }) {
+    final mode = categoryMode?.trim().toUpperCase();
+    final competition = competitions.firstWhereOrNull(
       (c) => c.id?.toString() == competitionId,
     );
-    fee = _feeFromAmountMap(home?.categoryAmounts, categoryId);
-    if (fee > 0) return fee;
-
-    final competition = competitions.firstWhereOrNull(
-      (c) => c.id == competitionId,
-    );
-    return _feeFromAmountMap(competition?.categoryAmounts, categoryId);
+    final configs = competition?.categoryConfigs;
+    if (configs == null || configs.isEmpty) return null;
+    if (mode == 'ONLINE' || mode == 'OFFLINE') {
+      final exact = configs.firstWhereOrNull(
+        (c) => c.categoryId == categoryId && c.mode.toUpperCase() == mode,
+      );
+      if (exact != null) return exact;
+    }
+    return configs.firstWhereOrNull((c) => c.categoryId == categoryId);
   }
 
   bool resolveCategoryExtraFeeIncluded(String competitionId, int categoryId) {
@@ -1816,11 +2248,17 @@ class CompetitionController extends GetxController {
     String competitionId,
     int categoryId, {
     bool spotRegistration = false,
+    int? bulkCategoryCount,
+    String? categoryMode,
+    bool applyOffers = true,
   }) {
     final stored = resolveCategoryFeeRupees(
       competitionId,
       categoryId,
       spotRegistration: spotRegistration,
+      bulkCategoryCount: bulkCategoryCount,
+      categoryMode: categoryMode,
+      applyOffers: applyOffers,
     );
     if (stored <= 0) return 0;
     final include = resolveCategoryExtraFeeIncluded(competitionId, categoryId);
@@ -2093,9 +2531,7 @@ class CompetitionController extends GetxController {
       categoryIncludeFee.remove(categoryIdStr);
     } else {
       selectedCategoryIds.add(categoryId);
-      categoryAmounts[categoryIdStr] = 0.0;
-      categorySpotAmounts[categoryIdStr] = 0.0;
-      _ensureCategoryIncludeFeeDefault(categoryId);
+      _applyMappedAmountsToSelection(categoryId);
     }
   }
 
@@ -2147,10 +2583,8 @@ class CompetitionController extends GetxController {
         categoryOptions.refresh();
         if (!selectedCategoryIds.contains(created.id)) {
           selectedCategoryIds.add(created.id);
-          categoryAmounts[created.id.toString()] = 0.0;
-          categorySpotAmounts[created.id.toString()] = 0.0;
-          _ensureCategoryIncludeFeeDefault(created.id);
         }
+        _applyMappedAmountsToSelection(created.id);
 
         if (showFeedback) {
           Get.snackbar(
@@ -2270,6 +2704,11 @@ class CompetitionController extends GetxController {
       format: format,
       mode: normalizedMode,
     );
+    final mapped = mappedAmountsFor(categoryId, categoryName: normalizedName);
+    draft.feeAmount = mapped.amount;
+    draft.spotFeeAmount = mapped.spotAmount;
+    categoryAmounts[categoryId.toString()] = mapped.amount;
+    categorySpotAmounts[categoryId.toString()] = mapped.spotAmount;
     categoryConfigDrafts.add(draft);
     categoryConfigDrafts.refresh();
     _syncCategorySelectionFromDrafts();
@@ -2337,7 +2776,9 @@ class CompetitionController extends GetxController {
       upsertCategoryDraft(draft);
 
       final competitionId = int.tryParse(competitionToEdit.value?.id ?? '');
-      if (competitionId != null && competitionId > 0) {
+      final unpaidNewFormat = (draft.isChallenge && !maintenancePaidChallenge.value) ||
+          (draft.isAsanas && !maintenancePaidAsanas.value);
+      if (competitionId != null && competitionId > 0 && !unpaidNewFormat) {
         final response = await _repository.upsertCategoryConfig(
           competitionId: competitionId,
           config: draft,
@@ -2517,6 +2958,162 @@ class CompetitionController extends GetxController {
         .toList();
     if (unconfigured.isNotEmpty) {
       return 'Please configure rules for: ${unconfigured.join(', ')}';
+    }
+    final missingSubmission = categoryConfigDrafts
+        .where((c) => c.isOnlineMode && !c.hasSubmissionType)
+        .map((c) => c.categoryName)
+        .toList();
+    if (missingSubmission.isNotEmpty) {
+      return 'Select Video or Count for online categor'
+          '${missingSubmission.length == 1 ? 'y' : 'ies'}: '
+          '${missingSubmission.join(', ')}';
+    }
+    return null;
+  }
+
+  /// True when any online category uses Video submission (Drive uploads).
+  bool get requiresGoogleDriveFolder => categoryConfigDrafts.any(
+        (c) => c.isOnlineMode && c.isVideoSubmission,
+      );
+
+  int? get _editingCompetitionId => isEditMode.value
+      ? int.tryParse(competitionToEdit.value?.id ?? '')
+      : null;
+
+  /// Competition whose Drive the section manages (null while creating).
+  int? get googleDriveCompetitionId => _editingCompetitionId;
+
+  /// Active Drive of the saved competition (null when none).
+  GoogleDriveAssignmentInfo? get googleDriveAssignment =>
+      googleDriveStatus.value?.assignment;
+
+  bool get hasLegacyGoogleDrive =>
+      googleDriveStatus.value?.scenario == GoogleDriveScenario.legacy;
+
+  /// True when participant uploads can use Google Drive after saving.
+  bool get hasGoogleDriveForUploads {
+    if (_editingCompetitionId == null) {
+      return pendingGoogleDriveConnection.value != null;
+    }
+    final assignment = googleDriveAssignment;
+    if (assignment != null) return !assignment.needsReconnect;
+    return hasLegacyGoogleDrive;
+  }
+
+  /// Loads the Drive state for the form from the backend.
+  Future<void> loadGoogleDriveStatus() async {
+    final request = ++_googleDriveStatusRequest;
+    isLoadingGoogleDriveStatus.value = true;
+    googleDriveStatusError.value = '';
+    try {
+      final response = await _driveRepository.status(
+        competitionId: _editingCompetitionId,
+      );
+      if (request != _googleDriveStatusRequest) return;
+      if (response.success && response.data != null) {
+        googleDriveStatus.value = response.data;
+      } else {
+        googleDriveStatusError.value = (response.message ?? '').trim().isNotEmpty
+            ? response.message!.trim()
+            : 'Google Drive status could not be loaded.';
+      }
+    } catch (_) {
+      if (request == _googleDriveStatusRequest) {
+        googleDriveStatusError.value = 'Google Drive status could not be loaded.';
+      }
+    } finally {
+      if (request == _googleDriveStatusRequest) {
+        isLoadingGoogleDriveStatus.value = false;
+      }
+    }
+  }
+
+  /// Applies what the Connect dialog completed (no page reload needed).
+  Future<void> applyGoogleDriveFlowResult(DriveFlowResult? result) async {
+    if (result == null) {
+      // Closed without connecting; accounts may still have been managed.
+      await loadGoogleDriveStatus();
+      return;
+    }
+    googleDriveConnectionOk.value = true;
+    if (result.pendingUntilSave) {
+      pendingGoogleDriveConnection.value = result.connection;
+      googleDriveConnectionMessage.value =
+          'Google Drive ready. Save the competition to create its folder.';
+    } else {
+      googleDriveConnectionMessage.value =
+          'Google Drive connected for this competition.';
+    }
+    await loadGoogleDriveStatus();
+  }
+
+  /// Opens the competition's folder in Google Drive.
+  Future<void> openGoogleDriveFolder() async {
+    final status = googleDriveStatus.value;
+    final url = status?.assignment?.folderUrl ?? status?.legacyFolderUrl ?? '';
+    if (url.isEmpty) return;
+    try {
+      await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+        webOnlyWindowName: '_blank',
+      );
+    } catch (_) {}
+  }
+
+  /// "Disconnect": stops Drive uploads for this competition. Videos already
+  /// uploaded stay in Google Drive and remain playable.
+  Future<void> disconnectGoogleDrive() async {
+    final competitionId = _editingCompetitionId;
+    if (competitionId == null) {
+      pendingGoogleDriveConnection.value = null;
+      googleDriveConnectionOk.value = null;
+      googleDriveConnectionMessage.value = '';
+      return;
+    }
+    if (isDisconnectingGoogleDrive.value) return;
+    isDisconnectingGoogleDrive.value = true;
+    try {
+      final response = await _driveRepository.unassign(competitionId: competitionId);
+      if (response.success) {
+        if (response.data != null) googleDriveStatus.value = response.data;
+        googleDriveConnectionOk.value = true;
+        googleDriveConnectionMessage.value =
+            'Google Drive disconnected from this competition. Uploaded videos stay in Google Drive.';
+      } else {
+        googleDriveConnectionOk.value = false;
+        googleDriveConnectionMessage.value =
+            friendlyDriveError(response.errorCode, response.message);
+      }
+    } finally {
+      isDisconnectingGoogleDrive.value = false;
+    }
+  }
+
+  void _resetGoogleDriveState() {
+    _googleDriveStatusRequest++;
+    googleDriveStatus.value = null;
+    isLoadingGoogleDriveStatus.value = false;
+    googleDriveStatusError.value = '';
+    pendingGoogleDriveConnection.value = null;
+    googleDriveConnectionOk.value = null;
+    googleDriveConnectionMessage.value = '';
+  }
+
+  /// Drive check used before submitting the form.
+  String? validateGoogleDriveFolderForSubmit() {
+    return validateGoogleDriveFolderFieldForSubmit();
+  }
+
+  /// Online Video categories need a connected Google Drive.
+  String? validateGoogleDriveFolderFieldForSubmit() {
+    if (!requiresGoogleDriveFolder) return null;
+    if (!hasGoogleDriveForUploads) {
+      final assignment = googleDriveAssignment;
+      if (assignment != null && assignment.needsReconnect) {
+        return 'Reconnect Google Drive so participants can upload their videos.';
+      }
+      return 'Connect Google Drive so participants can upload their videos.';
     }
     return null;
   }
@@ -2787,6 +3384,10 @@ class CompetitionController extends GetxController {
     if (start != null && end.isBefore(_dateOnly(start))) {
       return 'End date must be on or after start date';
     }
+    if (start != null &&
+        end.difference(_dateOnly(start)).inDays + 1 > maxEventDurationDays) {
+      return 'Event can run for at most $maxEventDurationDays days (4 months)';
+    }
     return null;
   }
 
@@ -2806,7 +3407,18 @@ class CompetitionController extends GetxController {
     if (start != null && ad.isAfter(_dateOnly(start))) {
       return 'Display ad date must be on or before event start date';
     }
+    if (start != null && ad.isBefore(earliestDisplayAdFrom(start))) {
+      return 'Display ad can start at most $maxDisplayAdLeadMonths months before the event start date';
+    }
     return null;
+  }
+
+  /// Earliest allowed "Display ad from" date: 3 calendar months before start.
+  static DateTime earliestDisplayAdFrom(DateTime start) {
+    final s = DateTime(start.year, start.month, start.day);
+    final target = DateTime(s.year, s.month - maxDisplayAdLeadMonths, 1);
+    final lastDay = DateTime(target.year, target.month + 1, 0).day;
+    return DateTime(target.year, target.month, s.day > lastDay ? lastDay : s.day);
   }
 
   int _minutesFromMidnight(TimeOfDay time) => time.hour * 60 + time.minute;
@@ -2891,6 +3503,45 @@ class CompetitionController extends GetxController {
           requireWhenEmpty: forSubmit,
         ) ??
         validateDisplayAdFrom(displayAdFrom.value, requireWhenEmpty: forSubmit);
+  }
+
+  Future<bool> _ensureCompetitionNameIsAvailable() async {
+    final name = competitionNameController.text.trim();
+    if (name.isEmpty) {
+      _notifyError('Competition name is required');
+      scrollToSection(
+        competitionNameFieldKey,
+        focusNode: competitionNameFocusNode,
+      );
+      return false;
+    }
+    int? excludeId;
+    if (isEditMode.value) {
+      excludeId = int.tryParse(competitionToEdit.value?.id ?? '');
+    }
+    final response = await _repository.isCompetitionNameAvailable(
+      name: name,
+      excludeId: excludeId,
+    );
+    if (!response.success) {
+      _notifyError(
+        response.message ?? 'Could not verify competition name. Try again.',
+      );
+      scrollToSection(
+        competitionNameFieldKey,
+        focusNode: competitionNameFocusNode,
+      );
+      return false;
+    }
+    if (response.data == false) {
+      _notifyError("Competition with name '$name' already exists!");
+      scrollToSection(
+        competitionNameFieldKey,
+        focusNode: competitionNameFocusNode,
+      );
+      return false;
+    }
+    return true;
   }
 
   void alertCompetitionDateValidationIssue() {
@@ -2989,29 +3640,29 @@ class CompetitionController extends GetxController {
         return false;
       }
 
+      final driveError = validateGoogleDriveFolderForSubmit();
+      if (driveError != null) {
+        _notifyError(driveError);
+        scrollToSection(brochureSectionKey);
+        return false;
+      }
+
       isLoading.value = true;
       errorMessage.value = '';
 
+      if (!await _ensureCompetitionNameIsAvailable()) {
+        isLoading.value = false;
+        return false;
+      }
+
       await loadOnDemandContext();
 
-      String? maintenancePaymentOrderId;
-      if (requiresPrepaidCompetitionPayment) {
-        isLoading.value = false;
-        isProcessingCompetitionPayment.value = true;
-        try {
-          maintenancePaymentOrderId =
-              await _completeOnDemandPaymentBeforeCreate(
-                description: competitionNameController.text.trim(),
-              );
-          if (maintenancePaymentOrderId == null) {
-            return false;
-          }
-        } finally {
-          isProcessingCompetitionPayment.value = false;
-          _razorpayCheckout.dispose();
-        }
-        isLoading.value = true;
-      }
+      // Save-first (On Demand): the competition is stored with payment PENDING
+      // and registration closed, then the organizer pays. A network drop or
+      // refresh during payment no longer loses the competition; the payment is
+      // applied by checkout confirm, webhook, reconcile job, or an admin.
+      final payAfterSave = requiresPrepaidCompetitionPayment;
+      final paymentDescription = competitionNameController.text.trim();
 
       final configs = categoryConfigsForSubmit;
       if (configs.isNotEmpty) {
@@ -3052,7 +3703,9 @@ class CompetitionController extends GetxController {
         championshipStyle: championshipStyle.value?.apiValue ??
             ChampionshipStyle.separateCategory.apiValue,
         competitionMode: competitionMode.value,
-        googleDriveFolderUrl: googleDriveFolderUrlController.text.trim(),
+        // Drive chosen in "Connect Google Drive" (folder created on save).
+        googleDriveConnectionId: pendingGoogleDriveConnection.value?.id,
+        renewedFromCompetitionId: renewingFromCompetitionId.value,
         categoryConfigs: configs.isNotEmpty ? configs : null,
         bestSchoolAwardMinParticipants: _parsedBestSchoolAwardMinParticipants(),
         grades: buildGradesForSubmit(),
@@ -3060,7 +3713,6 @@ class CompetitionController extends GetxController {
 
       final response = await _repository.createCompetition(
         competition: competition,
-        maintenancePaymentOrderId: maintenancePaymentOrderId,
         brochureFile: brochureFile.value,
         brochureFileLocal: brochureFileLocal.value,
         brochureBytes: brochureBytes.value,
@@ -3072,17 +3724,35 @@ class CompetitionController extends GetxController {
       if (response.success && response.data != null) {
         final created = response.data!.competition;
         lastSavedCompetitionForQr.value = created;
+        var paid = true;
+        final createdId = int.tryParse(created.id ?? '');
+        if (payAfterSave && createdId != null) {
+          isLoading.value = false;
+          paid = await _payForSavedCompetition(
+            competitionId: createdId,
+            description: paymentDescription,
+          );
+          isLoading.value = true;
+        }
         await loadCompetitions(resetPage: true);
         if (Get.isRegistered<FirstCompetitionGateService>()) {
           await Get.find<FirstCompetitionGateService>().clear();
         }
         AppRouter.refresh();
         clearForm();
-        _notifySuccess(
-          requiresPrepaidCompetitionPayment
-              ? 'Payment completed and competition created successfully'
-              : 'Competition created successfully',
-        );
+        if (payAfterSave && !paid) {
+          _notifyError(
+            'Competition saved, but the payment is not completed. '
+            'Registration opens after payment. Use "Pay now" on the '
+            'competition, or contact the admin with your payment proof.',
+          );
+        } else {
+          _notifySuccess(
+            payAfterSave
+                ? 'Payment completed and competition created successfully'
+                : 'Competition created successfully',
+          );
+        }
         if (!_isFirstCompetitionGateActive()) {
           toggleViewMode(true);
         }
@@ -3123,6 +3793,9 @@ class CompetitionController extends GetxController {
 
   // Update competition
   Future<bool> updateCompetition() async {
+    if (isProcessingCompetitionPayment.value) {
+      return false;
+    }
     try {
       if (competitionToEdit.value == null) {
         _notifyError('No competition selected for update');
@@ -3199,8 +3872,41 @@ class CompetitionController extends GetxController {
           brochureFileLocal.value != null ||
           brochureBytes.value != null;
 
+      final driveError = validateGoogleDriveFolderForSubmit();
+      if (driveError != null) {
+        _notifyError(driveError);
+        scrollToSection(brochureSectionKey);
+        return false;
+      }
+
       isLoading.value = true;
       errorMessage.value = '';
+
+      if (!await _ensureCompetitionNameIsAvailable()) {
+        isLoading.value = false;
+        return false;
+      }
+
+      await loadOnDemandContext();
+
+      String? maintenancePaymentOrderId;
+      if (requiresPrepaidCompetitionPayment) {
+        isLoading.value = false;
+        isProcessingCompetitionPayment.value = true;
+        try {
+          maintenancePaymentOrderId =
+              await _completeOnDemandPaymentBeforeCreate(
+                description: competitionNameController.text.trim(),
+              );
+          if (maintenancePaymentOrderId == null) {
+            return false;
+          }
+        } finally {
+          isProcessingCompetitionPayment.value = false;
+          _razorpayCheckout.dispose();
+        }
+        isLoading.value = true;
+      }
 
       final configs = categoryConfigsForSubmit;
       if (configs.isNotEmpty) {
@@ -3242,7 +3948,7 @@ class CompetitionController extends GetxController {
         championshipStyle: championshipStyle.value?.apiValue ??
             ChampionshipStyle.separateCategory.apiValue,
         competitionMode: competitionMode.value,
-        googleDriveFolderUrl: googleDriveFolderUrlController.text.trim(),
+        // Existing competitions connect Drive immediately (Connect dialog).
         categoryConfigs: configs.isNotEmpty ? configs : null,
         bestSchoolAwardMinParticipants: _parsedBestSchoolAwardMinParticipants(),
         grades: buildGradesForSubmit(),
@@ -3250,6 +3956,7 @@ class CompetitionController extends GetxController {
 
       final response = await _repository.updateCompetition(
         competition: competition,
+        maintenancePaymentOrderId: maintenancePaymentOrderId,
         brochureFile: hasNewBrochure ? brochureFile.value : null,
         brochureFileLocal: hasNewBrochure ? brochureFileLocal.value : null,
         brochureBytes: hasNewBrochure ? brochureBytes.value : null,
@@ -3261,6 +3968,14 @@ class CompetitionController extends GetxController {
       if (response.success) {
         if (response.data != null) {
           competitionToEdit.value = response.data;
+          _applyPaidFormatsFromCompetition(response.data!);
+        } else {
+          if (unpaidAsanasForPayment) {
+            maintenancePaidAsanas.value = true;
+          }
+          if (unpaidChallengeForPayment) {
+            maintenancePaidChallenge.value = true;
+          }
         }
         // Update timestamp to force brochure reload after update
         brochureUpdateTimestamp.value = DateTime.now().millisecondsSinceEpoch;
@@ -3429,6 +4144,7 @@ class CompetitionController extends GetxController {
   Future<void> loadCompetitionForEdit(
     CompetitionModel competition, {
     bool isView = false,
+    bool asCreateDuplicate = false,
   }) async {
     // Ensure options are loaded before converting IDs to names.
     // (Prizes/Categories/Stagers are needed to map IDs -> labels and populate checkboxes.)
@@ -3450,16 +4166,33 @@ class CompetitionController extends GetxController {
       }
     }
 
-    _loadCompetitionData(competitionToLoad, isView: isView);
+    _loadCompetitionData(
+      competitionToLoad,
+      isView: isView,
+      asCreateDuplicate: asCreateDuplicate,
+    );
   }
 
   void _loadCompetitionData(
     CompetitionModel competition, {
     bool isView = false,
+    bool asCreateDuplicate = false,
   }) {
-    isEditMode.value = !isView; // true for edit, false for view
-    isViewMode.value = isView; // true for view-only
-    competitionToEdit.value = competition;
+    _clearRenewalSource();
+    if (asCreateDuplicate) {
+      isEditMode.value = false;
+      isViewMode.value = false;
+      competitionToEdit.value = null;
+      maintenancePaidAsanas.value = false;
+      maintenancePaidChallenge.value = false;
+      hasAttemptedSubmit.value = false;
+      lastSavedCompetitionForQr.value = null;
+    } else {
+      isEditMode.value = !isView; // true for edit, false for view
+      isViewMode.value = isView; // true for view-only
+      competitionToEdit.value = competition;
+      _applyPaidFormatsFromCompetition(competition);
+    }
 
     // Load data into form fields
     competitionNameController.text = competition.competitionName;
@@ -3469,6 +4202,9 @@ class CompetitionController extends GetxController {
     addressController.text = competition.address;
     addressTouched.value = false;
     addressText.value = competition.address;
+    _draftCompetitionName = competition.competitionName;
+    _draftDescription = competition.description;
+    _draftAddress = competition.address;
     eventStartDate.value = competition.eventStartDate;
     eventEndDate.value = competition.eventEndDate;
     eventStartTime.value = CompetitionModel.parseTime(
@@ -3488,13 +4224,9 @@ class CompetitionController extends GetxController {
         (competition.competitionMode ?? 'OFFLINE').toUpperCase() == 'ONLINE'
             ? 'ONLINE'
             : 'OFFLINE';
-    googleDriveFolderUrlController.text =
-        competition.googleDriveFolderUrl?.trim() ?? '';
-    if ((competition.googleDriveServiceAccountEmail ?? '').trim().isNotEmpty) {
-      googleDriveServiceAccountEmail.value =
-          competition.googleDriveServiceAccountEmail!.trim();
-    }
-    googleDriveServerConfigured.value = competition.googleDriveConfigured;
+    // Copying a competition does not copy its Drive; editing loads it.
+    _resetGoogleDriveState();
+    loadGoogleDriveStatus();
     participantsPerStage.value = competition.participantsPerStage ?? 0;
     minimumMarks.value = competition.minimumMarks ?? 0;
     maximumMarks.value = competition.maximumMarks ?? 0;
@@ -3504,6 +4236,8 @@ class CompetitionController extends GetxController {
             competition.bestSchoolAwardMinParticipants! > 0
         ? '${competition.bestSchoolAwardMinParticipants}'
         : '';
+    _draftBestSchoolAwardMinParticipants =
+        bestSchoolAwardMinParticipantsController.text;
     // Load IDs if available, otherwise convert names to IDs
     if (competition.prizeIds != null && competition.prizeIds!.isNotEmpty) {
       selectedPrizeIds.value = List<int>.from(competition.prizeIds!);
@@ -3740,6 +4474,202 @@ class CompetitionController extends GetxController {
     await loadCompetitionForEdit(competition, isView: false);
   }
 
+  /// Opens the Create form filled with this competition's details.
+  /// Save creates a new competition and runs the same create validation.
+  Future<bool> duplicateCompetition(
+    BuildContext context,
+    CompetitionModel competition,
+  ) async {
+    try {
+      isLoading.value = true;
+      errorMessage.value = '';
+      brochureFile.value = null;
+      brochureFileLocal.value = null;
+      brochureBytes.value = null;
+
+      final sourceId = competition.id?.trim();
+      await loadCompetitionForEdit(
+        competition,
+        isView: false,
+        asCreateDuplicate: true,
+      );
+
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      categoryConfigDrafts.value = [
+        for (var i = 0; i < categoryConfigDrafts.length; i++)
+          categoryConfigDrafts[i].clone(newDraftId: 'dup-$stamp-$i'),
+      ];
+
+      if (sourceId != null && sourceId.isNotEmpty) {
+        await _copyBrochureFromCompetition(sourceId);
+      }
+      if (brochureBytes.value == null || brochureBytes.value!.isEmpty) {
+        brochureUrl.value = '';
+        brochureFileName.value = '';
+      }
+
+      isListView.value = false;
+      prepareFormAfterShowing();
+      return true;
+    } catch (e) {
+      _notifyError('Unable to duplicate competition: ${e.toString()}');
+      return false;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  /// Renews [competition]: opens the Create form with a full copy of it
+  /// (details, categories and their configurations, prizes, stages, grades,
+  /// brochure), a new name, and every date moved forward so the new event
+  /// starts after the old one ends. Nothing is saved until the organizer
+  /// reviews the form and clicks Save; saving links the renewal to its source.
+  Future<bool> renewCompetition(
+    BuildContext context,
+    CompetitionModel competition,
+  ) async {
+    final sourceId = int.tryParse(competition.id ?? '');
+    final sourceName = competition.competitionName;
+    final ok = await duplicateCompetition(context, competition);
+    if (!ok) return false;
+
+    final offset = _renewalDateOffset(eventStartDate.value, eventEndDate.value);
+    if (offset.inDays != 0) {
+      DateTime? shift(DateTime? d) => d?.add(offset);
+      eventStartDate.value = shift(eventStartDate.value);
+      eventEndDate.value = shift(eventEndDate.value);
+      displayAdFrom.value = shift(displayAdFrom.value);
+      for (final draft in categoryConfigDrafts) {
+        draft.earlyBirdFrom = _shiftIsoDate(draft.earlyBirdFrom, offset);
+        draft.earlyBirdTo = _shiftIsoDate(draft.earlyBirdTo, offset);
+        draft.bulkDiscountFrom = _shiftIsoDate(draft.bulkDiscountFrom, offset);
+        draft.bulkDiscountTo = _shiftIsoDate(draft.bulkDiscountTo, offset);
+      }
+      categoryConfigDrafts.refresh();
+      notifyCompetitionDatesChanged();
+    }
+
+    final newName = await _suggestRenewalName(
+      sourceName,
+      eventStartDate.value,
+    );
+    competitionNameController.text = newName;
+    _draftCompetitionName = newName;
+
+    renewingFromCompetitionId.value = sourceId;
+    renewingFromCompetitionName.value = sourceName;
+    prepareFormAfterShowing();
+    _notifySuccess(
+      'A copy of "$sourceName" is ready. Review the name and dates, '
+      'then save to create the renewed competition.',
+    );
+    return true;
+  }
+
+  /// Loads competition [competitionId] and renews it (see [renewCompetition]).
+  Future<bool> renewCompetitionById(
+    BuildContext context,
+    int competitionId,
+  ) async {
+    final response = await _repository.getCompetitionById(competitionId);
+    if (!response.success || response.data == null) {
+      _notifyError(response.message ?? 'Unable to load competition to renew');
+      return false;
+    }
+    // The caller may have navigated away (its context unmounted); the form
+    // state lives in this controller, so continue regardless.
+    return renewCompetition(context, response.data!);
+  }
+
+  /// Stop treating the form as a renewal (it then saves as a plain copy).
+  void cancelRenewal() => _clearRenewalSource();
+
+  void _clearRenewalSource() {
+    renewingFromCompetitionId.value = null;
+    renewingFromCompetitionName.value = '';
+  }
+
+  /// Moves the event so it starts the day after the old one ended, keeping
+  /// its length; if that is still in the past, it starts tomorrow instead.
+  Duration _renewalDateOffset(DateTime? start, DateTime? end) {
+    if (start == null || end == null) return Duration.zero;
+    final s = _dateOnly(start);
+    final e = _dateOnly(end);
+    var days = e.difference(s).inDays + 1;
+    final tomorrow = _dateOnly(DateTime.now()).add(const Duration(days: 1));
+    if (s.add(Duration(days: days)).isBefore(tomorrow)) {
+      days = tomorrow.difference(s).inDays;
+    }
+    return Duration(days: days);
+  }
+
+  String? _shiftIsoDate(String? iso, Duration offset) {
+    if (iso == null || iso.isEmpty) return iso;
+    final parsed = DateTime.tryParse(iso);
+    if (parsed == null) return iso;
+    final d = _dateOnly(parsed).add(offset);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)}';
+  }
+
+  /// "Yoga Meet 2026" -> "Yoga Meet 2027" when the new start year differs;
+  /// otherwise "<name> (Renewed)", numbered if that name is already taken.
+  Future<String> _suggestRenewalName(String name, DateTime? newStart) async {
+    final base = name.trim();
+    final years = RegExp(r'\b(19|20)\d{2}\b').allMatches(base).toList();
+    final candidates = <String>[];
+    if (newStart != null && years.isNotEmpty) {
+      final last = years.last;
+      final newYear = '${newStart.year}';
+      if (last.group(0) != newYear) {
+        candidates.add(base.replaceRange(last.start, last.end, newYear));
+      }
+    }
+    final stripped =
+        base.replaceFirst(RegExp(r'\s*\(Renewed(?: \d+)?\)$'), '');
+    candidates.add('$stripped (Renewed)');
+    for (var i = 2; i <= 6; i++) {
+      candidates.add('$stripped (Renewed $i)');
+    }
+    for (final candidate in candidates) {
+      try {
+        final resp =
+            await _repository.isCompetitionNameAvailable(name: candidate);
+        if (resp.success && resp.data == true) return candidate;
+      } catch (_) {
+        // The name is re-checked on save; try the next candidate.
+      }
+    }
+    return candidates.first;
+  }
+
+  Future<void> _copyBrochureFromCompetition(String competitionId) async {
+    try {
+      final response = await _repository.downloadBrochureBytes(competitionId);
+      final bytes = response.data;
+      if (!response.success || bytes == null || bytes.isEmpty) {
+        return;
+      }
+      if (brochureBytesLookLikeJson(bytes)) {
+        return;
+      }
+      var fileName = brochureFileName.value.trim();
+      if (fileName.isEmpty) {
+        final kind = brochureKindFromBytes(bytes);
+        fileName = kind == BrochureFileKind.pdf
+            ? 'competition_brochure.pdf'
+            : 'competition_brochure.jpg';
+      }
+      brochureBytes.value = bytes;
+      brochureFile.value = null;
+      brochureFileLocal.value = null;
+      brochureFileName.value = fileName;
+      brochureUrl.value = 'copied_file';
+    } catch (_) {
+      // Create validation still requires a brochure if copy fails.
+    }
+  }
+
   // Delete competition — DELETE /competition/{id}
   Future<void> deleteCompetition(
     BuildContext context,
@@ -3974,23 +4904,176 @@ class CompetitionController extends GetxController {
     return List<CompetitionModel>.from(competitions);
   }
 
+  /// Re-attaches the form after the create screen is shown again (sidebar
+  /// navigation or Create/List toggle) without wiping in-progress values.
+  ///
+  /// Do not refresh [formKey] here: remounting TextFields on Flutter web can
+  /// clear [TextEditingController]s. Restore from drafts instead.
+  void prepareFormAfterShowing() {
+    restoreDraftTextFields();
+    descriptionText.value = descriptionController.text;
+    addressText.value = addressController.text;
+    // Keep capture suspended until after this frame so remounted web inputs
+    // cannot wipe drafts with a spurious empty onChanged.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isClosed) return;
+      restoreDraftTextFields();
+      descriptionText.value = descriptionController.text;
+      addressText.value = addressController.text;
+      _draftCaptureSuspended = false;
+      // Ignore focused '' onChanged while web re-attaches inputs / caret.
+      _ignoreEmptyDraftUntil =
+          DateTime.now().add(const Duration(milliseconds: 800));
+      // Do not requestFocus here — app-wide caret restore owns which field
+      // gets `|` after tab switches (this used to jump back to the name field).
+      // Re-apply once more after focus settles — web may clear non-first fields.
+      Future<void>.delayed(const Duration(milliseconds: 100), () {
+        if (isClosed) return;
+        restoreDraftTextFields();
+        descriptionText.value = descriptionController.text;
+        addressText.value = addressController.text;
+      });
+    });
+  }
+
+  bool _shouldIgnoreDraftCapture(String value, {FocusNode? focusNode}) {
+    if (_isApplyingDraftText || _draftCaptureSuspended) return true;
+    if (value.isEmpty) {
+      final until = _ignoreEmptyDraftUntil;
+      if (until != null && DateTime.now().isBefore(until)) {
+        return true;
+      }
+      // Remount/dispose clears often emit '' without focus; keep the last draft.
+      if (focusNode != null && !focusNode.hasFocus) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void captureCompetitionNameDraft(String value) {
+    if (_shouldIgnoreDraftCapture(
+      value,
+      focusNode: competitionNameFocusNode,
+    )) {
+      if (value.isEmpty && _draftCompetitionName.isNotEmpty) {
+        _setControllerText(competitionNameController, _draftCompetitionName);
+      }
+      return;
+    }
+    _draftCompetitionName = value;
+  }
+
+  void captureDescriptionDraft(String value) {
+    if (_shouldIgnoreDraftCapture(value, focusNode: descriptionFocusNode)) {
+      if (value.isEmpty && _draftDescription.isNotEmpty) {
+        _setControllerText(descriptionController, _draftDescription);
+        descriptionText.value = _draftDescription;
+      }
+      return;
+    }
+    _draftDescription = value;
+    descriptionText.value = value;
+  }
+
+  void captureAddressDraft(String value) {
+    if (_shouldIgnoreDraftCapture(value, focusNode: addressFocusNode)) {
+      if (value.isEmpty && _draftAddress.isNotEmpty) {
+        _setControllerText(addressController, _draftAddress);
+        addressText.value = _draftAddress;
+      }
+      return;
+    }
+    _draftAddress = value;
+    addressText.value = value;
+  }
+
+  void captureBestSchoolAwardMinParticipantsDraft(String value) {
+    if (_shouldIgnoreDraftCapture(value)) {
+      if (value.isEmpty && _draftBestSchoolAwardMinParticipants.isNotEmpty) {
+        _setControllerText(
+          bestSchoolAwardMinParticipantsController,
+          _draftBestSchoolAwardMinParticipants,
+        );
+      }
+      return;
+    }
+    _draftBestSchoolAwardMinParticipants = value;
+  }
+
+  /// Call before the create form unmounts so drafts are kept if controllers
+  /// still hold text. Empty controller values are ignored (Flutter web may
+  /// clear them during dispose).
+  void preserveDraftTextFieldsBeforeUnmount() {
+    final name = competitionNameController.text;
+    final description = descriptionController.text;
+    final address = addressController.text;
+    final award = bestSchoolAwardMinParticipantsController.text;
+    if (name.isNotEmpty) _draftCompetitionName = name;
+    if (description.isNotEmpty) _draftDescription = description;
+    if (address.isNotEmpty) _draftAddress = address;
+    if (award.isNotEmpty) _draftBestSchoolAwardMinParticipants = award;
+    // Block dispose-time onChanged('') from erasing the drafts above.
+    _draftCaptureSuspended = true;
+  }
+
+  void _clearDraftTextFields() {
+    _draftCompetitionName = '';
+    _draftDescription = '';
+    _draftAddress = '';
+    _draftBestSchoolAwardMinParticipants = '';
+  }
+
+  void _setControllerText(TextEditingController controller, String text) {
+    if (controller.text == text) {
+      final sel = controller.selection;
+      final offset = (!sel.isValid ||
+              sel.extentOffset < 0 ||
+              sel.extentOffset > text.length)
+          ? text.length
+          : sel.extentOffset;
+      if (!sel.isValid || !sel.isCollapsed || sel.extentOffset != offset) {
+        controller.selection = TextSelection.collapsed(offset: offset);
+      }
+      return;
+    }
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  /// Restores typed values after route changes / web input remounts.
+  void restoreDraftTextFields() {
+    if (_isApplyingDraftText) return;
+    _isApplyingDraftText = true;
+    try {
+      _setControllerText(competitionNameController, _draftCompetitionName);
+      _setControllerText(descriptionController, _draftDescription);
+      _setControllerText(addressController, _draftAddress);
+      _setControllerText(
+        bestSchoolAwardMinParticipantsController,
+        _draftBestSchoolAwardMinParticipants,
+      );
+    } finally {
+      _isApplyingDraftText = false;
+    }
+  }
+
   // Toggle view mode
   void toggleViewMode(bool isList) {
     if (isList && _isFirstCompetitionGateActive()) {
       return;
     }
+    if (isList) {
+      // Form unmounts when switching to list; keep typed values in drafts.
+      preserveDraftTextFieldsBeforeUnmount();
+    }
     isListView.value = isList;
     if (isList) {
-      // Reset edit mode when switching to list view
-      isEditMode.value = false;
-      competitionToEdit.value = null;
       loadCompetitions();
     } else {
-      _refreshFormKeys();
-      // Clear form when switching to create view (if not in edit mode)
-      if (!isEditMode.value) {
-        clearForm(refreshFormKeys: false);
-      }
+      prepareFormAfterShowing();
     }
   }
 
@@ -3999,6 +5082,10 @@ class CompetitionController extends GetxController {
     if (refreshFormKeys) {
       _refreshFormKeys();
     }
+
+    _draftCaptureSuspended = false;
+    _clearDraftTextFields();
+    _clearRenewalSource();
 
     // Clear text controllers first
     competitionNameController.clear();
@@ -4020,7 +5107,7 @@ class CompetitionController extends GetxController {
     spotRegistration.value = false;
     championshipStyle.value = ChampionshipStyle.separateCategory;
     competitionMode.value = 'OFFLINE';
-    googleDriveFolderUrlController.clear();
+    _resetGoogleDriveState();
     categoryConfigDrafts.clear();
     participantsPerStage.value = 0;
     minimumMarks.value = 0;
@@ -4046,6 +5133,22 @@ class CompetitionController extends GetxController {
     isEditMode.value = false;
     isViewMode.value = false;
     competitionToEdit.value = null;
+    maintenancePaidAsanas.value = false;
+    maintenancePaidChallenge.value = false;
+  }
+
+  void _applyPaidFormatsFromCompetition(CompetitionModel competition) {
+    var paidAsanas = competition.maintenancePaidAsanas;
+    var paidChallenge = competition.maintenancePaidChallenge;
+    if (!paidAsanas && !paidChallenge) {
+      final configs = competition.categoryConfigs;
+      if (configs != null && configs.isNotEmpty) {
+        paidAsanas = configs.any((c) => c.isAsanas);
+        paidChallenge = configs.any((c) => c.isChallenge);
+      }
+    }
+    maintenancePaidAsanas.value = paidAsanas;
+    maintenancePaidChallenge.value = paidChallenge;
   }
 
   bool _isFirstCompetitionGateActive() {

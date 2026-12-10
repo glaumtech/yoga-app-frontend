@@ -1,16 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/participant_e_certificate_download.dart';
 import '../../../core/utils/participant_receipt_image_download.dart';
+import '../../../data/models/api_response.dart';
 import '../../../data/models/participant_feedback_model.dart';
 import '../../../data/models/participant_model.dart';
 import '../../../data/repositories/competition_repository.dart';
 import '../../../data/repositories/participant_feedback_repository.dart';
 import '../../../data/repositories/participant_repository.dart';
+import '../../../routes/app_routes.dart';
 import '../../widgets/footer_section.dart';
 import '../../widgets/pinned_scroll_views.dart';
 import 'home_landing_sections.dart';
@@ -51,6 +54,7 @@ class _PublicCompetitionParticipantsScreenState
   int? _downloadingCertId;
   int? _downloadingDetailsId;
   bool _certificatesReleased = false;
+  String? _registrationCode;
 
   int _currentPage = 1;
   int _totalPages = 1;
@@ -94,6 +98,7 @@ class _PublicCompetitionParticipantsScreenState
     if (response.success && response.data != null) {
       setState(() {
         _certificatesReleased = response.data!.areCertificatesAvailable;
+        _registrationCode = response.data!.registrationCode;
       });
     }
   }
@@ -209,7 +214,12 @@ class _PublicCompetitionParticipantsScreenState
       address: '',
       yogaMasterName: reg['yogaTeacherName']?.toString() ?? '',
       yogaMasterContact: reg['yogaTeacherCell']?.toString() ?? '',
+      participantPhone:
+          reg['participantPhone']?.toString() ??
+          reg['participant_phone']?.toString() ??
+          '',
       registrationNo: reg['registrationNo']?.toString(),
+      categoryMode: reg['categoryMode']?.toString(),
       optForECertificate:
           parseBool(reg['optForECertificate']) ||
           parseBool(reg['opt_for_e_certificate']),
@@ -256,6 +266,42 @@ class _PublicCompetitionParticipantsScreenState
     );
 
     if (mounted) setState(() => _downloadingDetailsId = null);
+  }
+
+  bool _canOpenOnlineLogin(ParticipantModel p) {
+    final regNo = p.registrationNo?.trim() ?? '';
+    return regNo.isNotEmpty && p.isOnlineCategory;
+  }
+
+  void _onOpenOnlineLogin(ParticipantModel p) {
+    final regNo = p.registrationNo?.trim() ?? '';
+    if (regNo.isEmpty) return;
+    context.push(AppRoutes.participantVideoUploadPath(registrationNo: regNo));
+  }
+
+  Future<void> _onOpenPublicEdit(ParticipantModel p) async {
+    final registrationId = p.id?.trim() ?? '';
+    final code = _registrationCode?.trim() ?? '';
+    if (registrationId.isEmpty || code.isEmpty) return;
+
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _VerifyDobDialog(
+        participantName: p.participantName,
+        registrationNo: p.registrationNo,
+        onVerify: (dob) =>
+            _repository.verifyRegistrationDateOfBirth(registrationId, dob),
+      ),
+    );
+    if (verified != true || !mounted) return;
+
+    context.push(
+      AppRoutes.registerCompetitionEditPath(
+        code,
+        registrationId: registrationId,
+      ),
+    );
   }
 
   bool _canDownloadCert(ParticipantModel p) {
@@ -593,8 +639,197 @@ class _PublicCompetitionParticipantsScreenState
           onDownloadDetails: p.id != null && p.id!.trim().isNotEmpty
               ? () => _onDownloadDetails(p)
               : null,
+          onLogin: _canOpenOnlineLogin(p)
+              ? () => _onOpenOnlineLogin(p)
+              : null,
+          onEdit: (_registrationCode?.trim().isNotEmpty == true &&
+                  p.id != null &&
+                  p.id!.trim().isNotEmpty)
+              ? () => _onOpenPublicEdit(p)
+              : null,
         );
       },
+    );
+  }
+}
+
+/// Asks for the participant's date of birth before allowing a public edit.
+/// Pops `true` when the server confirms the DOB, `false`/null on Back.
+class _VerifyDobDialog extends StatefulWidget {
+  final String participantName;
+  final String? registrationNo;
+  final Future<ApiResponse<Map<String, dynamic>>> Function(DateTime dob)
+      onVerify;
+
+  const _VerifyDobDialog({
+    required this.participantName,
+    required this.registrationNo,
+    required this.onVerify,
+  });
+
+  @override
+  State<_VerifyDobDialog> createState() => _VerifyDobDialogState();
+}
+
+class _VerifyDobDialogState extends State<_VerifyDobDialog> {
+  final TextEditingController _dobController = TextEditingController();
+  bool _verifying = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _dobController.dispose();
+    super.dispose();
+  }
+
+  String _format(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/'
+      '${d.month.toString().padLeft(2, '0')}/'
+      '${d.year.toString().padLeft(4, '0')}';
+
+  /// Parses DD/MM/YYYY (also accepts '-' or '.' separators).
+  DateTime? _parse(String raw) {
+    final parts = raw.trim().split(RegExp(r'[/\-.]'));
+    if (parts.length != 3) return null;
+    final day = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final year = int.tryParse(parts[2]);
+    if (day == null || month == null || year == null || year < 1900) {
+      return null;
+    }
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day) {
+      return null;
+    }
+    if (date.isAfter(DateTime.now())) return null;
+    return date;
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final initial = _parse(_dobController.text) ?? DateTime(now.year - 10);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1900),
+      lastDate: now,
+      helpText: 'Select date of birth',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _dobController.text = _format(picked);
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final dob = _parse(_dobController.text);
+    if (dob == null) {
+      setState(() => _error = 'Enter a valid date of birth (DD/MM/YYYY)');
+      return;
+    }
+    setState(() {
+      _verifying = true;
+      _error = null;
+    });
+    final response = await widget.onVerify(dob);
+    if (!mounted) return;
+    if (response.success) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _verifying = false;
+      _error = (response.message?.trim().isNotEmpty ?? false)
+          ? response.message!.trim()
+          : 'Date of birth does not match our records';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final regNo = widget.registrationNo?.trim() ?? '';
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      title: Text(
+        'Verify date of birth',
+        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+          fontWeight: FontWeight.w800,
+          color: AppTheme.primaryColor,
+        ),
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.participantName,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            if (regNo.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Reg: $regNo',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              'Enter the participant\'s date of birth to edit this registration.',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _dobController,
+              enabled: !_verifying,
+              autofocus: true,
+              keyboardType: TextInputType.datetime,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Date of birth',
+                hintText: 'DD/MM/YYYY',
+                errorText: _error,
+                errorMaxLines: 2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                suffixIcon: IconButton(
+                  tooltip: 'Pick date',
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  onPressed: _verifying ? null : _pickDate,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed:
+              _verifying ? null : () => Navigator.of(context).pop(false),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Back'),
+        ),
+        ElevatedButton(
+          onPressed: _verifying ? null : _submit,
+          child: _verifying
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Verify & Edit'),
+        ),
+      ],
     );
   }
 }
@@ -607,6 +842,8 @@ class _ParticipantTile extends StatelessWidget {
   final bool downloadingDetails;
   final VoidCallback? onDownloadCert;
   final VoidCallback? onDownloadDetails;
+  final VoidCallback? onLogin;
+  final VoidCallback? onEdit;
 
   const _ParticipantTile({
     required this.participant,
@@ -616,6 +853,8 @@ class _ParticipantTile extends StatelessWidget {
     required this.downloadingDetails,
     this.onDownloadCert,
     this.onDownloadDetails,
+    this.onLogin,
+    this.onEdit,
   });
 
   @override
@@ -626,88 +865,157 @@ class _ParticipantTile extends StatelessWidget {
         feedbackText.isNotEmpty || (feedbackImageUrl?.isNotEmpty ?? false);
     final isNarrow = MediaQuery.sizeOf(context).width < 720;
 
-    final identity = Expanded(
-      flex: 2,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            participant.participantName,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: AppTheme.primaryColor,
-            ),
+    final identityColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          participant.participantName,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: AppTheme.primaryColor,
           ),
-          if (participant.registrationNo != null &&
-              participant.registrationNo!.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Reg: ${participant.registrationNo}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
+        ),
+        if (participant.registrationNo != null &&
+            participant.registrationNo!.isNotEmpty) ...[
           const SizedBox(height: 4),
           Text(
-            [
-              if (participant.category.isNotEmpty) participant.category,
-              if (participant.standard.isNotEmpty) participant.standard,
-              if (participant.schoolName.isNotEmpty) participant.schoolName,
-            ].join(' · '),
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: Colors.grey[700]),
+            'Reg: ${participant.registrationNo}',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (hasFeedback && isNarrow) ...[
-            const SizedBox(height: 10),
-            _PublicFeedbackPreview(
-              participantName: participant.participantName,
-              reviewText: feedbackText,
-              imageUrl: feedbackImageUrl,
-              compact: true,
-            ),
-          ],
         ],
-      ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            if (participant.category.isNotEmpty) participant.category,
+            if (participant.standard.isNotEmpty) participant.standard,
+            if (participant.schoolName.isNotEmpty) participant.schoolName,
+          ].join(' · '),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: Colors.grey[700]),
+        ),
+        if (hasFeedback && isNarrow) ...[
+          const SizedBox(height: 10),
+          _PublicFeedbackPreview(
+            participantName: participant.participantName,
+            reviewText: feedbackText,
+            imageUrl: feedbackImageUrl,
+            compact: true,
+          ),
+        ],
+      ],
     );
+
+    final identity = Expanded(
+      flex: 2,
+      child: onEdit == null
+          ? identityColumn
+          : Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onEdit,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 2,
+                    horizontal: 2,
+                  ),
+                  child: identityColumn,
+                ),
+              ),
+            ),
+    );
+
+    final avatar = onEdit == null
+        ? CircleAvatar(
+            backgroundColor: AppTheme.primaryColor,
+            child: Text(
+              participant.participantName.isNotEmpty
+                  ? participant.participantName[0].toUpperCase()
+                  : '?',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          )
+        : Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onEdit,
+              customBorder: const CircleBorder(),
+              child: CircleAvatar(
+                backgroundColor: AppTheme.primaryColor,
+                child: Text(
+                  participant.participantName.isNotEmpty
+                      ? participant.participantName[0].toUpperCase()
+                      : '?',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          );
+
+    final actionWidgets = <Widget>[
+      if (onDownloadDetails != null)
+        downloadingDetails
+            ? const Padding(
+                padding: EdgeInsets.all(8),
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            : _buildAction(
+                label: 'Download receipt',
+                icon: Icons.download_outlined,
+                color: Colors.blue.shade800,
+                onPressed: onDownloadDetails!,
+              ),
+      if (showCertificateDownload && onDownloadCert != null)
+        downloadingCert
+            ? const Padding(
+                padding: EdgeInsets.all(8),
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            : _buildAction(
+                label: 'Certificate',
+                icon: Icons.download_outlined,
+                color: AppTheme.primaryColor,
+                onPressed: onDownloadCert!,
+              ),
+      if (onEdit != null)
+        _buildAction(
+          label: 'Edit',
+          icon: Icons.edit_outlined,
+          color: Colors.orange.shade800,
+          onPressed: onEdit!,
+        ),
+      if (onLogin != null)
+        _buildAction(
+          label: 'Login',
+          icon: Icons.login,
+          color: AppTheme.primaryColor,
+          onPressed: onLogin!,
+        ),
+    ];
 
     final actions = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (onDownloadDetails != null)
-          downloadingDetails
-              ? const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                )
-              : _buildDownloadAction(
-                  label: 'Download receipt',
-                  color: Colors.blue.shade800,
-                  onPressed: onDownloadDetails!,
-                ),
-        if (onDownloadDetails != null &&
-            showCertificateDownload &&
-            onDownloadCert != null)
-          const SizedBox(height: 8),
-        if (showCertificateDownload && onDownloadCert != null)
-          downloadingCert
-              ? const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                )
-              : _buildDownloadAction(
-                  label: 'Certificate',
-                  color: AppTheme.primaryColor,
-                  onPressed: onDownloadCert!,
-                ),
+        for (var i = 0; i < actionWidgets.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          actionWidgets[i],
+        ],
       ],
     );
 
@@ -719,18 +1027,7 @@ class _ParticipantTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CircleAvatar(
-              backgroundColor: AppTheme.primaryColor,
-              child: Text(
-                participant.participantName.isNotEmpty
-                    ? participant.participantName[0].toUpperCase()
-                    : '?',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
+            avatar,
             const SizedBox(width: 12),
             identity,
             if (hasFeedback && !isNarrow) ...[
@@ -753,14 +1050,15 @@ class _ParticipantTile extends StatelessWidget {
     );
   }
 
-  Widget _buildDownloadAction({
+  Widget _buildAction({
     required String label,
+    required IconData icon,
     required Color color,
     required VoidCallback onPressed,
   }) {
     return TextButton.icon(
       onPressed: onPressed,
-      icon: Icon(Icons.download_outlined, size: 16, color: color),
+      icon: Icon(icon, size: 16, color: color),
       label: Text(
         label,
         style: TextStyle(

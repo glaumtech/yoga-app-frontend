@@ -10,6 +10,7 @@ import '../../widgets/pinned_scroll_views.dart';
 import '../../widgets/responsive_admin_table.dart';
 import '../../../data/models/competition_model.dart';
 import '../../widgets/competition_registration_qr_panel.dart';
+import '../../widgets/linkified_description.dart';
 
 class CompetitionsListScreen extends StatelessWidget {
   const CompetitionsListScreen({super.key});
@@ -23,7 +24,7 @@ class CompetitionsListScreen extends StatelessWidget {
     5: FlexColumnWidth(1.5),
     6: FlexColumnWidth(1.5),
     7: FlexColumnWidth(1.5),
-    8: FixedColumnWidth(132),
+    8: FixedColumnWidth(168),
   };
 
   // Helper method to get prize names from competition (handles both IDs and names)
@@ -468,8 +469,23 @@ class CompetitionsListScreen extends StatelessWidget {
                       fontSize: 16,
                     ),
                   ),
+                  if (competition.isMaintenancePaymentPending) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Payment pending: registration opens after payment',
+                      style: TextStyle(
+                        color: Colors.orange.shade800,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                   const Divider(height: 24),
-                  _buildInfoRow('Description', competition.description),
+                  _buildInfoRow(
+                    'Description',
+                    competition.description,
+                    linkify: true,
+                  ),
                   _buildInfoRow('Address', competition.address),
                   _buildDateInfoRow(competition),
                   if (competition.displayAdFrom != null)
@@ -500,6 +516,11 @@ class CompetitionsListScreen extends StatelessWidget {
                     _buildInfoRow('Created', _buildCreatedCell(competition)),
                   if (competition.updatedAt != null)
                     _buildInfoRow('Updated', _buildUpdatedCell(competition)),
+                  const Divider(height: 24),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildActionCell(context, competition, controller),
+                  ),
                 ],
               ),
             ),
@@ -654,6 +675,31 @@ class CompetitionsListScreen extends StatelessWidget {
   ) {
     return AdminTableActionCell(
       actions: [
+        if (competition.isMaintenancePaymentPending)
+          Obx(() {
+            final busy = controller.competitionPaymentsInProgress
+                .contains(competition.id);
+            return IconButton(
+              icon: busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      Icons.payment,
+                      size: 18,
+                      color: Colors.orange.shade800,
+                    ),
+              onPressed: busy
+                  ? null
+                  : () => controller.payPendingCompetition(competition),
+              tooltip: 'Payment pending: Pay now to open registration',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              visualDensity: VisualDensity.compact,
+            );
+          }),
         Obx(() {
           final permissionStore = Get.isRegistered<PermissionStore>()
               ? Get.find<PermissionStore>()
@@ -677,6 +723,35 @@ class CompetitionsListScreen extends StatelessWidget {
             visualDensity: VisualDensity.compact,
           );
         }),
+        IconButton(
+          icon: Icon(
+            Icons.copy_outlined,
+            size: 18,
+            color: AppTheme.primaryColor,
+          ),
+          onPressed: () async {
+            await controller.duplicateCompetition(context, competition);
+          },
+          tooltip: 'Duplicate',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+          visualDensity: VisualDensity.compact,
+        ),
+        if (!DateTime.now().isBefore(competition.eventEndDateTime))
+          IconButton(
+            icon: Icon(
+              Icons.autorenew,
+              size: 18,
+              color: AppTheme.primaryColor,
+            ),
+            onPressed: () async {
+              await controller.renewCompetition(context, competition);
+            },
+            tooltip: 'Renew',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            visualDensity: VisualDensity.compact,
+          ),
         IconButton(
           icon: Icon(Icons.edit, size: 18, color: AppTheme.primaryColor),
           onPressed: () async {
@@ -778,7 +853,11 @@ class CompetitionsListScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildInfoRow(String label, String value) {
+  Widget _buildInfoRow(
+    String label,
+    String value, {
+    bool linkify = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -795,7 +874,15 @@ class CompetitionsListScreen extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(child: Text(value, style: const TextStyle(fontSize: 14))),
+          Expanded(
+            child: linkify
+                ? LinkifiedDescription(
+                    text: value,
+                    maxHeight: 140,
+                    style: const TextStyle(fontSize: 14, height: 1.45),
+                  )
+                : Text(value, style: const TextStyle(fontSize: 14)),
+          ),
         ],
       ),
     );

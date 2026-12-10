@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,6 +13,7 @@ import '../../controllers/competition_controller.dart';
 import '../../controllers/user_management_controller.dart';
 import '../../controllers/auth_controller.dart';
 import '../../widgets/footer_section.dart';
+import '../../widgets/searchable_dropdown_field.dart';
 import '../home/home_landing_sections.dart';
 import '../../widgets/pinned_scroll_views.dart';
 
@@ -23,14 +25,18 @@ class ContactScreen extends StatefulWidget {
 }
 
 class _ContactScreenState extends State<ContactScreen> {
-  static const _supportEmail = 'praveen.sekar@glaum.in';
+  static const _supportEmail = 'praveen@glaum.in';
   static const _phone = '+91 9952825358';
   static const _address =
       'Glaum Technologies, Kulithalai, Karur - 639 104, Tamilnadu, India.';
 
+  static const _notEventSpecific = 'Not event specific';
+  static const _newEventEnquiry = 'New Event Enquiry';
+
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _callbackEmailController = TextEditingController();
 
@@ -89,6 +95,7 @@ class _ContactScreenState extends State<ContactScreen> {
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
+    _phoneController.dispose();
     _descriptionController.dispose();
     _callbackEmailController.dispose();
     super.dispose();
@@ -132,8 +139,9 @@ class _ContactScreenState extends State<ContactScreen> {
       'Name: ${_nameController.text.trim()}',
       'User Type: $_userType',
       'Query Type: $_querySubtype',
-      'Event: ${_selectedEvent ?? 'Not event specific'}',
+      'Event: ${_selectedEvent ?? _notEventSpecific}',
       'Email: ${_emailController.text.trim()}',
+      'Phone: ${_phoneController.text.trim()}',
       if (_attachedFileName != null) 'Attachment: $_attachedFileName',
       '',
       'Description:',
@@ -246,6 +254,17 @@ class _ContactScreenState extends State<ContactScreen> {
                       ),
                       const SizedBox(height: 32),
                       _buildQueryInfoBoxes(isMobile),
+                      const SizedBox(height: 16),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 0 : 8,
+                        ),
+                        child: _RegisterOrganizationBanner(
+                          isMobile: isMobile,
+                          onRegister: () =>
+                              context.push(AppRoutes.registerOrganization),
+                        ),
+                      ),
                       const SizedBox(height: 40),
                       _buildTicketSection(context, isMobile),
                       const SizedBox(height: 40),
@@ -411,19 +430,29 @@ class _ContactScreenState extends State<ContactScreen> {
               const SizedBox(height: 16),
               Obx(() {
                 final events = competitionController.homeCompetitions
-                    .map((c) => c.competitionName)
+                    .where(
+                      (c) =>
+                          c.isVisibleOnPublicListing &&
+                          c.competitionName.trim().isNotEmpty,
+                    )
                     .toList();
-                return DropdownButtonFormField<String>(
-                  value: _selectedEvent,
-                  decoration: _fieldDecoration('Event'),
-                  hint: const Text('Not event specific'),
+                return SearchableDropdownField(
+                  selectedValue: _selectedEvent,
+                  labelText: 'Event',
+                  hintText: _notEventSpecific,
+                  emptyOptionLabel: _notEventSpecific,
+                  emptyOptionValue: _notEventSpecific,
+                  fillColor: Colors.white,
                   items: [
-                    const DropdownMenuItem(
-                      value: 'Not event specific',
-                      child: Text('Not event specific'),
+                    const SearchableDropdownItem(
+                      value: _newEventEnquiry,
+                      label: _newEventEnquiry,
                     ),
                     ...events.map(
-                      (name) => DropdownMenuItem(value: name, child: Text(name)),
+                      (c) => SearchableDropdownItem(
+                        value: c.competitionName,
+                        label: c.competitionName,
+                      ),
                     ),
                   ],
                   onChanged: (v) => setState(() => _selectedEvent = v),
@@ -437,6 +466,22 @@ class _ContactScreenState extends State<ContactScreen> {
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Required';
                   if (!v.contains('@')) return 'Enter a valid email';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                maxLength: 10,
+                decoration: _fieldDecoration('Phone').copyWith(counterText: ''),
+                validator: (v) {
+                  final phone = v?.trim() ?? '';
+                  if (phone.isEmpty) return 'Required';
+                  if (phone.length != 10) {
+                    return 'Phone number must be exactly 10 digits';
+                  }
                   return null;
                 },
               ),
@@ -781,6 +826,79 @@ class _InfoBox extends StatelessWidget {
   }
 }
 
+/// Call to action for organizers who want to run competitions on the platform.
+class _RegisterOrganizationBanner extends StatelessWidget {
+  final bool isMobile;
+  final VoidCallback onRegister;
+
+  const _RegisterOrganizationBanner({
+    required this.isMobile,
+    required this.onRegister,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Host Your Competitions With Us',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Run a yoga school, association or event? Register your organization '
+          'to create competitions, take registrations and payments online, and '
+          'manage jury scoring and results.',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.55,
+            color: Colors.grey.shade700,
+          ),
+        ),
+      ],
+    );
+
+    final button = ElevatedButton.icon(
+      onPressed: onRegister,
+      icon: const Icon(Icons.add_business_outlined, size: 18),
+      label: const Text('Register Organization'),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.primaryColor,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AppTheme.primaryColor.withValues(alpha: 0.15),
+        ),
+      ),
+      child: isMobile
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [text, const SizedBox(height: 16), button],
+            )
+          : Row(
+              children: [
+                Expanded(child: text),
+                const SizedBox(width: 24),
+                button,
+              ],
+            ),
+    );
+  }
+}
+
 class _ContactDetailBlock extends StatelessWidget {
   final String title;
   final String value;
@@ -823,7 +941,7 @@ class _ContactDetailBlock extends StatelessWidget {
               const SizedBox(width: 10),
               _SocialIcon(
                 icon: Icons.email_outlined,
-                onTap: () => launchUrl(Uri.parse('mailto:praveen.sekar@glaum.in')),
+                onTap: () => launchUrl(Uri.parse('mailto:praveen@glaum.in')),
               ),
               const SizedBox(width: 10),
               _SocialIcon(
