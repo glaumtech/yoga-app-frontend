@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../routes/app_routes.dart';
 import '../../widgets/selectable_option_cards.dart';
 import '../../widgets/subscription/subscription_plan_picker.dart';
 
@@ -17,7 +19,97 @@ import '../../widgets/pinned_scroll_views.dart';
 import '../../widgets/payment_inr_only_notice.dart';
 
 class OrganizationSetupScreen extends StatelessWidget {
-  const OrganizationSetupScreen({super.key});
+  const OrganizationSetupScreen({super.key, this.isPublicRegistration = false});
+
+  /// Public self-service mode ("Register Organization"): online payment only,
+  /// and a confirmation screen pointing to Organizer Login when done.
+  final bool isPublicRegistration;
+
+  Widget _buildRegistrationSuccess(
+    BuildContext context,
+    OrganizationSetupController c,
+  ) {
+    final usernames = c.registeredAdminUsernames.toList();
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Card(
+          elevation: 4,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 64,
+                  color: AppTheme.primaryColor,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Organization registered',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '"${c.registeredOrganizationName.value}" is ready. '
+                  'Sign in as an organizer to complete your profile and '
+                  'create your first competition.',
+                  textAlign: TextAlign.center,
+                ),
+                if (usernames.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Your login username',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  ...usernames.map(
+                    (u) => SelectableText(
+                      u,
+                      style: TextStyle(
+                        color: AppTheme.primaryColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Use the password you copied on the Admin Users step.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                  ),
+                ],
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      c.clearRegistrationResult();
+                      context.go(AppRoutes.login);
+                    },
+                    icon: const Icon(Icons.login),
+                    label: const Text('Go to Organizer Login'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryColor,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   String _permLabel(AppPermissionRecord p) {
     final name = p.permissionName.trim();
@@ -171,6 +263,10 @@ class OrganizationSetupScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = Get.put(OrganizationSetupController());
+    c.isPublicRegistration = isPublicRegistration;
+    if (isPublicRegistration && c.selectedCheckoutMethod.value == 'CASH') {
+      c.selectedCheckoutMethod.value = 'RAZORPAY';
+    }
 
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 600;
@@ -687,19 +783,20 @@ class OrganizationSetupScreen extends StatelessWidget {
             sectionTitle('Payment method'),
             const SizedBox(height: 8),
             SelectableOptionCards(
-              options: const [
-                SelectableOptionItem(
+              options: [
+                const SelectableOptionItem(
                   value: 'RAZORPAY',
                   label: 'Razorpay',
                   subtitle: 'Pay online with card, UPI, or net banking',
                   icon: Icons.credit_card_outlined,
                 ),
-                SelectableOptionItem(
-                  value: 'CASH',
-                  label: 'Cash',
-                  subtitle: 'Mark payment as received offline',
-                  icon: Icons.payments_outlined,
-                ),
+                if (!isPublicRegistration)
+                  const SelectableOptionItem(
+                    value: 'CASH',
+                    label: 'Cash',
+                    subtitle: 'Mark payment as received offline',
+                    icon: Icons.payments_outlined,
+                  ),
               ],
               selectedValue: c.selectedCheckoutMethod.value,
               enabled: !c.isLoading.value && !c.isProcessingPayment.value,
@@ -1056,6 +1153,23 @@ class OrganizationSetupScreen extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
+                          icon: const Icon(Icons.copy_outlined),
+                          tooltip: 'Copy password',
+                          onPressed: () async {
+                            final password =
+                                c.branchAdminPasswordController.text;
+                            if (password.isEmpty) return;
+                            await Clipboard.setData(
+                              ClipboardData(text: password),
+                            );
+                            SnackbarHelper.show(
+                              title: 'Copied',
+                              message: 'Password copied to clipboard',
+                              backgroundColor: Colors.green,
+                            );
+                          },
+                        ),
+                        IconButton(
                           icon: Icon(
                             c.branchAdminPasswordVisible.value
                                 ? Icons.visibility_off_outlined
@@ -1232,7 +1346,20 @@ class OrganizationSetupScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Organization Setup')),
+      appBar: AppBar(
+        title: Text(
+          isPublicRegistration
+              ? 'Register Your Organization'
+              : 'Organization Setup',
+        ),
+        leading: isPublicRegistration && !context.canPop()
+            ? IconButton(
+                icon: const Icon(Icons.home_outlined),
+                tooltip: 'Home',
+                onPressed: () => context.go(AppRoutes.home),
+              )
+            : null,
+      ),
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -1259,6 +1386,10 @@ class OrganizationSetupScreen extends StatelessWidget {
                 child: Obx(() {
                   // Rebuild form after successful setup reset.
                   final _ = c.formRevision.value;
+                  if (isPublicRegistration &&
+                      c.registeredOrganizationName.value.isNotEmpty) {
+                    return _buildRegistrationSuccess(context, c);
+                  }
                   return Form(
                     key: c.formKey,
                     child: Container(

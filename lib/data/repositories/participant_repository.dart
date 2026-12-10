@@ -754,6 +754,30 @@ class ParticipantRepository {
     }
   }
 
+  /// Verifies the participant's date of birth before allowing a public edit.
+  Future<ApiResponse<Map<String, dynamic>>> verifyRegistrationDateOfBirth(
+    String registrationId,
+    DateTime dateOfBirth,
+  ) async {
+    try {
+      final dob =
+          '${dateOfBirth.year.toString().padLeft(4, '0')}-'
+          '${dateOfBirth.month.toString().padLeft(2, '0')}-'
+          '${dateOfBirth.day.toString().padLeft(2, '0')}';
+      return await _apiService.getResponse<Map<String, dynamic>>(
+        url: EndPoints.participantRegistrationVerifyDob(registrationId),
+        apiType: APIType.aPost,
+        body: {'dateOfBirth': dob},
+        fromJson: (json) => json as Map<String, dynamic>,
+      );
+    } catch (e) {
+      return ApiResponse<Map<String, dynamic>>(
+        success: false,
+        message: 'Error verifying date of birth: ${e.toString()}',
+      );
+    }
+  }
+
   // Get registration by ID
   Future<ApiResponse<Map<String, dynamic>>> getParticipantRegistrationById(
     String id,

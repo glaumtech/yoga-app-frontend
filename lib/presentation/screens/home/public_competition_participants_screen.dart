@@ -7,6 +7,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/participant_e_certificate_download.dart';
 import '../../../core/utils/participant_receipt_image_download.dart';
+import '../../../data/models/api_response.dart';
 import '../../../data/models/participant_feedback_model.dart';
 import '../../../data/models/participant_model.dart';
 import '../../../data/repositories/competition_repository.dart';
@@ -278,10 +279,23 @@ class _PublicCompetitionParticipantsScreenState
     context.push(AppRoutes.participantVideoUploadPath(registrationNo: regNo));
   }
 
-  void _onOpenPublicEdit(ParticipantModel p) {
+  Future<void> _onOpenPublicEdit(ParticipantModel p) async {
     final registrationId = p.id?.trim() ?? '';
     final code = _registrationCode?.trim() ?? '';
     if (registrationId.isEmpty || code.isEmpty) return;
+
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _VerifyDobDialog(
+        participantName: p.participantName,
+        registrationNo: p.registrationNo,
+        onVerify: (dob) =>
+            _repository.verifyRegistrationDateOfBirth(registrationId, dob),
+      ),
+    );
+    if (verified != true || !mounted) return;
+
     context.push(
       AppRoutes.registerCompetitionEditPath(
         code,
@@ -639,6 +653,187 @@ class _PublicCompetitionParticipantsScreenState
   }
 }
 
+/// Asks for the participant's date of birth before allowing a public edit.
+/// Pops `true` when the server confirms the DOB, `false`/null on Back.
+class _VerifyDobDialog extends StatefulWidget {
+  final String participantName;
+  final String? registrationNo;
+  final Future<ApiResponse<Map<String, dynamic>>> Function(DateTime dob)
+      onVerify;
+
+  const _VerifyDobDialog({
+    required this.participantName,
+    required this.registrationNo,
+    required this.onVerify,
+  });
+
+  @override
+  State<_VerifyDobDialog> createState() => _VerifyDobDialogState();
+}
+
+class _VerifyDobDialogState extends State<_VerifyDobDialog> {
+  final TextEditingController _dobController = TextEditingController();
+  bool _verifying = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _dobController.dispose();
+    super.dispose();
+  }
+
+  String _format(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/'
+      '${d.month.toString().padLeft(2, '0')}/'
+      '${d.year.toString().padLeft(4, '0')}';
+
+  /// Parses DD/MM/YYYY (also accepts '-' or '.' separators).
+  DateTime? _parse(String raw) {
+    final parts = raw.trim().split(RegExp(r'[/\-.]'));
+    if (parts.length != 3) return null;
+    final day = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final year = int.tryParse(parts[2]);
+    if (day == null || month == null || year == null || year < 1900) {
+      return null;
+    }
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day) {
+      return null;
+    }
+    if (date.isAfter(DateTime.now())) return null;
+    return date;
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final initial = _parse(_dobController.text) ?? DateTime(now.year - 10);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1900),
+      lastDate: now,
+      helpText: 'Select date of birth',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _dobController.text = _format(picked);
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final dob = _parse(_dobController.text);
+    if (dob == null) {
+      setState(() => _error = 'Enter a valid date of birth (DD/MM/YYYY)');
+      return;
+    }
+    setState(() {
+      _verifying = true;
+      _error = null;
+    });
+    final response = await widget.onVerify(dob);
+    if (!mounted) return;
+    if (response.success) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _verifying = false;
+      _error = (response.message?.trim().isNotEmpty ?? false)
+          ? response.message!.trim()
+          : 'Date of birth does not match our records';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final regNo = widget.registrationNo?.trim() ?? '';
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      title: Text(
+        'Verify date of birth',
+        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+          fontWeight: FontWeight.w800,
+          color: AppTheme.primaryColor,
+        ),
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.participantName,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            if (regNo.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Reg: $regNo',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              'Enter the participant\'s date of birth to edit this registration.',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _dobController,
+              enabled: !_verifying,
+              autofocus: true,
+              keyboardType: TextInputType.datetime,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Date of birth',
+                hintText: 'DD/MM/YYYY',
+                errorText: _error,
+                errorMaxLines: 2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                suffixIcon: IconButton(
+                  tooltip: 'Pick date',
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  onPressed: _verifying ? null : _pickDate,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed:
+              _verifying ? null : () => Navigator.of(context).pop(false),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Back'),
+        ),
+        ElevatedButton(
+          onPressed: _verifying ? null : _submit,
+          child: _verifying
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Verify & Edit'),
+        ),
+      ],
+    );
+  }
+}
+
 class _ParticipantTile extends StatelessWidget {
   final ParticipantModel participant;
   final ParticipantFeedbackModel? publicFeedback;
@@ -797,6 +992,13 @@ class _ParticipantTile extends StatelessWidget {
                 color: AppTheme.primaryColor,
                 onPressed: onDownloadCert!,
               ),
+      if (onEdit != null)
+        _buildAction(
+          label: 'Edit',
+          icon: Icons.edit_outlined,
+          color: Colors.orange.shade800,
+          onPressed: onEdit!,
+        ),
       if (onLogin != null)
         _buildAction(
           label: 'Login',

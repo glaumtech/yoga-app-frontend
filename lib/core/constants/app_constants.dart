@@ -103,6 +103,8 @@ class EndPoints {
   static String participantRegistrationList = '/participant-registration/list';
   static String participantRegistrationById(String id) =>
       '/participant-registration/$id';
+  static String participantRegistrationVerifyDob(String id) =>
+      '/participant-registration/$id/verify-dob';
   static String participantRegistrationUpdate(String id) =>
       '/participant-registration/$id';
   static String participantRegistrationDelete(String id) =>

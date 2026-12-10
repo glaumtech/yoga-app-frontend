@@ -227,6 +227,12 @@ class _CategoryAsanasConfigWizardState
   late List<CompetitionGradeEntry> _gradeEntries;
   late List<IncreaseCountRangeEntry> _increaseCountEntries;
 
+  /// Challenges may run for at most 120 days (~4 months).
+  static const int _maxChallengeDurationDays = 120;
+
+  /// Inline error shown under "Duration (days)" when > max is typed.
+  String? _durationDaysError;
+
   bool get _readOnly => widget.readOnly;
   bool get _isGradingScoring => _config.isGradingScoring;
   bool get _isSingleDayDuration => _config.durationDays == 1;
@@ -3186,14 +3192,38 @@ class _CategoryAsanasConfigWizardState
                     controller: _durationDaysController,
                     enabled: !_readOnly,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: _compactDecoration(hint: 'e.g. 40'),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      TextInputFormatter.withFunction((oldValue, newValue) {
+                        final parsed = int.tryParse(newValue.text.trim());
+                        if (parsed != null && parsed > _maxChallengeDurationDays) {
+                          // Show inline (a SnackBar is hidden behind the
+                          // wizard dialog's barrier).
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted) return;
+                            setState(() {
+                              _durationDaysError =
+                                  'Max $_maxChallengeDurationDays days (4 months) allowed';
+                            });
+                          });
+                          return oldValue;
+                        }
+                        return newValue;
+                      }),
+                    ],
+                    decoration: _compactDecoration(
+                      hint: 'e.g. 40 (max $_maxChallengeDurationDays)',
+                    ).copyWith(
+                      errorText: _durationDaysError,
+                      errorMaxLines: 2,
+                    ),
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13,
                     ),
                     onChanged: (v) {
                       setState(() {
+                        _durationDaysError = null;
                         _config.durationDays = int.tryParse(v.trim());
                         if (_config.durationDays == 1) {
                           _config.increaseCountEnabled = false;
@@ -4710,24 +4740,12 @@ class _CategoryAsanasConfigWizardState
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: _offerDateField(
-                  label: 'From',
-                  value: _config.earlyBirdFrom,
-                  onPicked: (value) {
-                    setState(() => _config.earlyBirdFrom = value);
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _offerDateField(
-                  label: 'To',
-                  value: _config.earlyBirdTo,
-                  onPicked: (value) {
-                    setState(() => _config.earlyBirdTo = value);
-                  },
-                ),
+              ..._offerDateRangeFields(
+                from: _config.earlyBirdFrom,
+                to: _config.earlyBirdTo,
+                onFrom: (value) =>
+                    setState(() => _config.earlyBirdFrom = value),
+                onTo: (value) => setState(() => _config.earlyBirdTo = value),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -4779,24 +4797,13 @@ class _CategoryAsanasConfigWizardState
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: _offerDateField(
-                  label: 'From',
-                  value: _config.bulkDiscountFrom,
-                  onPicked: (value) {
-                    setState(() => _config.bulkDiscountFrom = value);
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _offerDateField(
-                  label: 'To',
-                  value: _config.bulkDiscountTo,
-                  onPicked: (value) {
-                    setState(() => _config.bulkDiscountTo = value);
-                  },
-                ),
+              ..._offerDateRangeFields(
+                from: _config.bulkDiscountFrom,
+                to: _config.bulkDiscountTo,
+                onFrom: (value) =>
+                    setState(() => _config.bulkDiscountFrom = value),
+                onTo: (value) =>
+                    setState(() => _config.bulkDiscountTo = value),
               ),
             ],
           ),
@@ -4951,10 +4958,54 @@ class _CategoryAsanasConfigWizardState
     return amount;
   }
 
+  /// From/To pair for an offer (early bird / bulk). "To" can never be
+  /// picked before "From"; picking a later "From" clears an invalid "To".
+  List<Widget> _offerDateRangeFields({
+    required String? from,
+    required String? to,
+    required ValueChanged<String> onFrom,
+    required ValueChanged<String?> onTo,
+  }) {
+    final fromDate = _parseOfferDate(from);
+    final toDate = _parseOfferDate(to);
+    final rangeInvalid =
+        fromDate != null && toDate != null && toDate.isBefore(fromDate);
+    return [
+      Expanded(
+        child: _offerDateField(
+          label: 'From',
+          value: from,
+          onPicked: (value) {
+            onFrom(value);
+            final newFrom = _parseOfferDate(value);
+            final currentTo = _parseOfferDate(to);
+            if (newFrom != null &&
+                currentTo != null &&
+                currentTo.isBefore(newFrom)) {
+              onTo(null);
+            }
+          },
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: _offerDateField(
+          label: 'To',
+          value: to,
+          minDate: fromDate,
+          errorText: rangeInvalid ? 'Must be on or after From date' : null,
+          onPicked: onTo,
+        ),
+      ),
+    ];
+  }
+
   Widget _offerDateField({
     required String label,
     required String? value,
     required ValueChanged<String> onPicked,
+    DateTime? minDate,
+    String? errorText,
   }) {
     return _labeledField(
       label: label,
@@ -4962,12 +5013,16 @@ class _CategoryAsanasConfigWizardState
         onTap: _readOnly
             ? null
             : () async {
-                final initial = _parseOfferDate(value) ?? DateTime.now();
+                final firstDate = minDate ?? DateTime(2020);
+                final lastDate = DateTime(2100);
+                var initial = _parseOfferDate(value) ?? DateTime.now();
+                if (initial.isBefore(firstDate)) initial = firstDate;
+                if (initial.isAfter(lastDate)) initial = lastDate;
                 final picked = await showDatePicker(
                   context: context,
                   initialDate: initial,
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime(2100),
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
                 if (picked == null) return;
                 final month = picked.month.toString().padLeft(2, '0');
@@ -4978,7 +5033,7 @@ class _CategoryAsanasConfigWizardState
           decoration: _compactDecoration(
             hint: 'Select date',
             suffixIcon: const Icon(Icons.calendar_today, size: 18),
-          ),
+          ).copyWith(errorText: errorText, errorMaxLines: 2),
           child: Text(
             _displayOfferDate(value),
             style: TextStyle(

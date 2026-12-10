@@ -1798,9 +1798,13 @@ class BulkRegistrationScreen extends StatelessWidget {
   ) async {
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: row.dateOfBirth.value ?? DateTime.now(),
-      firstDate: DateTime(2000),
+      // Open ~10 years back so the year grid starts near typical DOBs.
+      initialDate: row.dateOfBirth.value ??
+          DateTime.now().subtract(const Duration(days: 365 * 10)),
+      // Allow participants of any age (was 2000, which blocked adults).
+      firstDate: DateTime(1900),
       lastDate: DateTime.now(),
+      helpText: 'Select Date of Birth',
     );
 
     if (picked != null) {

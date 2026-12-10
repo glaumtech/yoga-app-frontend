@@ -328,9 +328,14 @@ class OrganizationSetupFoundationResponseModel {
   final OrganizationDtoModel organization;
   final BranchDtoModel branch;
 
+  /// One-time token returned when the organization is created. Required to
+  /// create its admin users (kept in memory only, never stored).
+  final String? setupToken;
+
   OrganizationSetupFoundationResponseModel({
     required this.organization,
     required this.branch,
+    this.setupToken,
   });
 
   factory OrganizationSetupFoundationResponseModel.fromJson(
@@ -343,6 +348,7 @@ class OrganizationSetupFoundationResponseModel {
       branch: BranchDtoModel.fromJson(
         Map<String, dynamic>.from(json['branch'] as Map),
       ),
+      setupToken: json['setupToken']?.toString(),
     );
   }
 }
@@ -366,6 +372,7 @@ class OrganizationSetupFoundationWithPaymentResponseModel {
       foundationJson = <String, dynamic>{
         'organization': json['organization'],
         'branch': json['branch'],
+        'setupToken': json['setupToken'],
       };
     }
     return OrganizationSetupFoundationWithPaymentResponseModel(
@@ -425,6 +432,7 @@ class OrganizationSetupAdminsRequestModel {
   final SetupAdminUserRequestModel branchAdminUser;
   final List<int>? orgAdminPermissionIds;
   final List<int>? branchAdminPermissionIds;
+  final String? setupToken;
 
   OrganizationSetupAdminsRequestModel({
     required this.organizationId,
@@ -433,6 +441,7 @@ class OrganizationSetupAdminsRequestModel {
     required this.branchAdminUser,
     this.orgAdminPermissionIds,
     this.branchAdminPermissionIds,
+    this.setupToken,
   });
 
   Map<String, dynamic> toJson() => {
@@ -444,6 +453,7 @@ class OrganizationSetupAdminsRequestModel {
       'orgAdminPermissionIds': orgAdminPermissionIds,
     if (branchAdminPermissionIds != null)
       'branchAdminPermissionIds': branchAdminPermissionIds,
+    if (setupToken != null && setupToken!.isNotEmpty) 'setupToken': setupToken,
   };
 }
 

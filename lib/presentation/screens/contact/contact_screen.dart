@@ -254,6 +254,17 @@ class _ContactScreenState extends State<ContactScreen> {
                       ),
                       const SizedBox(height: 32),
                       _buildQueryInfoBoxes(isMobile),
+                      const SizedBox(height: 16),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 0 : 8,
+                        ),
+                        child: _RegisterOrganizationBanner(
+                          isMobile: isMobile,
+                          onRegister: () =>
+                              context.push(AppRoutes.registerOrganization),
+                        ),
+                      ),
                       const SizedBox(height: 40),
                       _buildTicketSection(context, isMobile),
                       const SizedBox(height: 40),
@@ -811,6 +822,79 @@ class _InfoBox extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Call to action for organizers who want to run competitions on the platform.
+class _RegisterOrganizationBanner extends StatelessWidget {
+  final bool isMobile;
+  final VoidCallback onRegister;
+
+  const _RegisterOrganizationBanner({
+    required this.isMobile,
+    required this.onRegister,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Host Your Competitions With Us',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Run a yoga school, association or event? Register your organization '
+          'to create competitions, take registrations and payments online, and '
+          'manage jury scoring and results.',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.55,
+            color: Colors.grey.shade700,
+          ),
+        ),
+      ],
+    );
+
+    final button = ElevatedButton.icon(
+      onPressed: onRegister,
+      icon: const Icon(Icons.add_business_outlined, size: 18),
+      label: const Text('Register Organization'),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.primaryColor,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AppTheme.primaryColor.withValues(alpha: 0.15),
+        ),
+      ),
+      child: isMobile
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [text, const SizedBox(height: 16), button],
+            )
+          : Row(
+              children: [
+                Expanded(child: text),
+                const SizedBox(width: 24),
+                button,
+              ],
+            ),
     );
   }
 }

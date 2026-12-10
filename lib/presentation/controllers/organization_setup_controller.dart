@@ -38,6 +38,20 @@ class OrganizationSetupController extends GetxController {
   final RxBool isProcessingPayment = false.obs;
   final RxString selectedCheckoutMethod = 'RAZORPAY'.obs;
 
+  /// True when opened from the public "Register Organization" page.
+  /// Public visitors must pay online; the offline "Cash" option is staff-only.
+  bool isPublicRegistration = false;
+
+  /// Set after a successful public registration, so the screen can show a
+  /// confirmation with the login usernames (form fields are reset by then).
+  final RxString registeredOrganizationName = ''.obs;
+  final RxList<String> registeredAdminUsernames = <String>[].obs;
+
+  void clearRegistrationResult() {
+    registeredOrganizationName.value = '';
+    registeredAdminUsernames.clear();
+  }
+
   final RxBool isLoading = false.obs;
   final RxString errorMessage = ''.obs;
 
@@ -837,6 +851,7 @@ class OrganizationSetupController extends GetxController {
       branchAdminUser: _buildBranchAdminUserRequest(),
       orgAdminPermissionIds: orgAdminPermissionIds.toList()..sort(),
       branchAdminPermissionIds: branchAdminPermissionIds.toList()..sort(),
+      setupToken: foundation.setupToken,
     );
   }
 
@@ -1023,6 +1038,13 @@ class OrganizationSetupController extends GetxController {
   void _finishSetup(String organizationName) {
     subscriptionPaymentCompleted.value = true;
     adminsCreated.value = true;
+    if (isPublicRegistration) {
+      // Only the admin account the user filled in. The org admin account is
+      // generated in the background with a password the user never sees.
+      final username = branchAdminUserNameController.text.trim();
+      registeredAdminUsernames.assignAll([if (username.isNotEmpty) username]);
+      registeredOrganizationName.value = organizationName;
+    }
     SnackbarHelper.show(
       title: 'Success',
       message: 'Setup completed for $organizationName',
@@ -1093,6 +1115,9 @@ class OrganizationSetupController extends GetxController {
 
   Future<bool> completeSubscriptionPayment() async {
     if (!validatePlanStep()) return false;
+    if (isPublicRegistration && selectedCheckoutMethod.value == 'CASH') {
+      selectedCheckoutMethod.value = 'RAZORPAY';
+    }
     final packageId = selectedPackageId.value!;
 
     try {

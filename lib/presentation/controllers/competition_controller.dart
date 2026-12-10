@@ -118,6 +118,12 @@ class CompetitionController extends GetxController {
     SnackbarHelper.showSuccessMessage(message);
   }
 
+  /// Maximum event length (start..end inclusive): 120 days (~4 months).
+  static const int maxEventDurationDays = 120;
+
+  /// "Display ad from" may begin at most this many months before event start.
+  static const int maxDisplayAdLeadMonths = 3;
+
   /// Section keys used to scroll when non-FormField checks fail on submit.
   final GlobalKey competitionNameFieldKey = GlobalKey();
   final GlobalKey descriptionFieldKey = GlobalKey();
@@ -3378,6 +3384,10 @@ class CompetitionController extends GetxController {
     if (start != null && end.isBefore(_dateOnly(start))) {
       return 'End date must be on or after start date';
     }
+    if (start != null &&
+        end.difference(_dateOnly(start)).inDays + 1 > maxEventDurationDays) {
+      return 'Event can run for at most $maxEventDurationDays days (4 months)';
+    }
     return null;
   }
 
@@ -3397,7 +3407,18 @@ class CompetitionController extends GetxController {
     if (start != null && ad.isAfter(_dateOnly(start))) {
       return 'Display ad date must be on or before event start date';
     }
+    if (start != null && ad.isBefore(earliestDisplayAdFrom(start))) {
+      return 'Display ad can start at most $maxDisplayAdLeadMonths months before the event start date';
+    }
     return null;
+  }
+
+  /// Earliest allowed "Display ad from" date: 3 calendar months before start.
+  static DateTime earliestDisplayAdFrom(DateTime start) {
+    final s = DateTime(start.year, start.month, start.day);
+    final target = DateTime(s.year, s.month - maxDisplayAdLeadMonths, 1);
+    final lastDay = DateTime(target.year, target.month + 1, 0).day;
+    return DateTime(target.year, target.month, s.day > lastDay ? lastDay : s.day);
   }
 
   int _minutesFromMidnight(TimeOfDay time) => time.hour * 60 + time.minute;

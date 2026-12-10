@@ -135,4 +135,7 @@ class AppRoutes {
   static const String organizationSetup = '/organization/setup';
   static const String organizationUpdate = '/organization/update';
   static const String organizationComplete = '/organization/complete';
+
+  /// Public self-service onboarding for new organizers (no login required).
+  static const String registerOrganization = '/register-organization';
 }

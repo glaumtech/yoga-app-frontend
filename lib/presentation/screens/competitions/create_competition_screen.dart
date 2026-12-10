@@ -3076,6 +3076,118 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
   static DateTime _dateOnly(DateTime date) =>
       DateTime(date.year, date.month, date.day);
 
+  /// Calendar dialog with a fully visible info banner explaining the
+  /// allowed date range (the stock picker header truncates to one line).
+  Future<DateTime?> _showDatePickerWithMessage(
+    BuildContext context, {
+    required String title,
+    required String message,
+    required DateTime initialDate,
+    required DateTime firstDate,
+    required DateTime lastDate,
+  }) {
+    final fmt = DateFormat('EEE, d MMM yyyy');
+    return showDialog<DateTime>(
+      context: context,
+      builder: (dialogContext) {
+        var selected = initialDate;
+        final theme = Theme.of(dialogContext);
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return Dialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: Colors.grey[700],
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          fmt.format(selected),
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.amber.shade300),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.info_outline,
+                                size: 18,
+                                color: Colors.amber.shade900,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  message,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    height: 1.35,
+                                    color: Colors.amber.shade900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        CalendarDatePicker(
+                          initialDate: selected,
+                          firstDate: firstDate,
+                          lastDate: lastDate,
+                          onDateChanged: (d) =>
+                              setDialogState(() => selected = d),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.of(dialogContext).pop(),
+                              child: const Text('Cancel'),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(selected),
+                              child: const Text('OK'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<bool> _selectDate(
     BuildContext context,
     CompetitionController controller, {
@@ -3111,6 +3223,11 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
     } else if (isDisplayAd) {
       initialDate = displayAd ?? start ?? today;
       firstDate = today;
+      // Ad may run at most 3 months before the event start date.
+      if (start != null) {
+        final earliest = CompetitionController.earliestDisplayAdFrom(start);
+        if (earliest.isAfter(firstDate)) firstDate = earliest;
+      }
       lastDate = start ?? maxFuture;
       if (displayAd != null && start != null && displayAd.isAfter(start)) {
         lastDate = displayAd;
@@ -3118,7 +3235,12 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
     } else {
       initialDate = end ?? start ?? today;
       firstDate = start ?? today;
-      lastDate = maxFuture;
+      // End date may be at most 120 days (4 months) from the start date.
+      lastDate = start != null
+          ? start.add(const Duration(
+              days: CompetitionController.maxEventDurationDays - 1,
+            ))
+          : maxFuture;
       if (end != null && start != null && end.isBefore(start)) {
         firstDate = end;
       }
@@ -3134,12 +3256,39 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
       initialDate = lastDate;
     }
 
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: initialDate,
-      firstDate: firstDate,
-      lastDate: lastDate,
-    );
+    // Explain the allowed range above the calendar (end date / display ad).
+    final fmt = DateFormat('d MMM yyyy');
+    String? limitMessage;
+    if (!isStartDate && start != null) {
+      final range = 'Allowed: ${fmt.format(firstDate)} – ${fmt.format(lastDate)}';
+      limitMessage = isDisplayAd
+          ? 'Display ad can start at most '
+              '${CompetitionController.maxDisplayAdLeadMonths} months before the '
+              'event start date.\n$range'
+          : 'Event can run for at most '
+              '${CompetitionController.maxEventDurationDays} days (4 months) '
+              'from the start date.\n$range';
+    }
+
+    final Future<DateTime?> pickerFuture;
+    if (limitMessage == null) {
+      pickerFuture = showDatePicker(
+        context: context,
+        initialDate: initialDate,
+        firstDate: firstDate,
+        lastDate: lastDate,
+      );
+    } else {
+      pickerFuture = _showDatePickerWithMessage(
+        context,
+        title: isDisplayAd ? 'Display ad from' : 'Event end date',
+        message: limitMessage,
+        initialDate: initialDate,
+        firstDate: firstDate,
+        lastDate: lastDate,
+      );
+    }
+    final DateTime? picked = await pickerFuture;
 
     if (picked == null) return false;
 
@@ -3147,8 +3296,23 @@ class _CreateCompetitionScreenState extends State<CreateCompetitionScreen> {
     if (isStartDate) {
       controller.eventStartDate.value = normalized;
       final currentEnd = controller.eventEndDate.value;
-      if (currentEnd != null && _dateOnly(currentEnd).isBefore(normalized)) {
-        controller.eventEndDate.value = null;
+      if (currentEnd != null) {
+        final endOnly = _dateOnly(currentEnd);
+        final maxEnd = normalized.add(const Duration(
+          days: CompetitionController.maxEventDurationDays - 1,
+        ));
+        if (endOnly.isBefore(normalized) || endOnly.isAfter(maxEnd)) {
+          controller.eventEndDate.value = null;
+        }
+      }
+      final currentAd = controller.displayAdFrom.value;
+      if (currentAd != null) {
+        final adOnly = _dateOnly(currentAd);
+        if (adOnly.isAfter(normalized) ||
+            adOnly.isBefore(
+                CompetitionController.earliestDisplayAdFrom(normalized))) {
+          controller.displayAdFrom.value = null;
+        }
       }
     } else if (isDisplayAd) {
       controller.displayAdFrom.value = normalized;

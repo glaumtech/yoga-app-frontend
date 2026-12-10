@@ -65,6 +65,24 @@ class AppRouter {
     }
   }
 
+  /// Jury users are identified by role, the same rule login uses. Not by the
+  /// SHOW_JURY_SCREEN permission: organization admins are usually granted every
+  /// permission, and treating them as jury caused a redirect loop between
+  /// /jury/scoring and /organization/complete.
+  static bool _isJuryFromStorage() {
+    final userJson = StorageService.getString(AppConstants.userKey);
+    if (userJson == null || userJson.isEmpty) return false;
+    try {
+      final user = UserManagementModel.fromJson(
+        jsonDecode(userJson) as Map<String, dynamic>,
+      );
+      final type = (user.userTypeName ?? user.type).trim().toUpperCase();
+      return type.contains('JURY');
+    } catch (_) {
+      return false;
+    }
+  }
+
   static bool _requiresMandatoryOrganizationUpdate() {
     return StorageService.getBool(AppConstants.orgMandatoryUpdateRequiredKey) ==
         true;
@@ -112,11 +130,16 @@ class AppRouter {
         AppRoutes.juryLogin,
         AppRoutes.about,
         AppRoutes.contact,
+        AppRoutes.registerOrganization,
       ];
 
       // Check if current route is public
+      // Match whole path segments only. A plain startsWith let the splash route
+      // ('/') match every location, so every route was treated as public.
       final isPublicRoute = publicRoutes.any(
-        (route) => location == route || location.startsWith(route),
+        (route) =>
+            location == route ||
+            (route != AppRoutes.splash && location.startsWith('$route/')),
       );
 
       // Public competition registration route is allowed without auth.
@@ -165,8 +188,7 @@ class AppRouter {
                   .toSet();
           bool hasKey(String k) => keys.contains(k.trim().toUpperCase());
 
-          // "Jury mode" is permission-driven now.
-          final isJury = hasKey('SHOW_JURY_SCREEN');
+          final isJury = _isJuryFromStorage();
 
           // If jury user, force them to jury scoring screen (unless on public/auth routes).
           if (isJury &&
@@ -534,6 +556,12 @@ class AppRouter {
         path: AppRoutes.organizationSetup,
         name: 'organization-setup',
         builder: (context, state) => const OrganizationSetupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.registerOrganization,
+        name: 'register-organization',
+        builder: (context, state) =>
+            const OrganizationSetupScreen(isPublicRegistration: true),
       ),
       GoRoute(
         path: AppRoutes.organizationUpdate,
