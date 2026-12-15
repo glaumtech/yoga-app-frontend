@@ -547,6 +547,25 @@ class _ReportsScreenState extends State<ReportsScreen>
     );
   }
 
+  /// Rounded hover/press highlight for the pill tab bars: a light green tint
+  /// on unselected tabs, a soft white sheen over the selected green pill.
+  static WidgetStateProperty<Color?> _tabOverlayColor() {
+    return WidgetStateProperty.resolveWith((states) {
+      final onPill = states.contains(WidgetState.selected);
+      final base = onPill ? Colors.white : AppTheme.primaryColor;
+      if (states.contains(WidgetState.pressed)) {
+        return base.withValues(alpha: onPill ? 0.20 : 0.16);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return base.withValues(alpha: onPill ? 0.12 : 0.10);
+      }
+      if (states.contains(WidgetState.focused)) {
+        return base.withValues(alpha: onPill ? 0.14 : 0.12);
+      }
+      return null;
+    });
+  }
+
   Widget _buildTabs(
     bool isMobile,
     List<_ReportTabItem> tabs,
@@ -566,8 +585,13 @@ class _ReportsScreenState extends State<ReportsScreen>
       child: TabBar(
         controller: tabController,
         isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        padding: EdgeInsets.zero,
+        indicatorSize: TabBarIndicatorSize.tab,
         dividerColor: Colors.transparent,
-        labelPadding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 8),
+        overlayColor: _tabOverlayColor(),
+        splashBorderRadius: BorderRadius.circular(10),
+        labelPadding: EdgeInsets.symmetric(horizontal: isMobile ? 4 : 6),
         labelColor: Colors.white,
         unselectedLabelColor: Colors.grey[800],
         labelStyle: TextStyle(
@@ -578,17 +602,18 @@ class _ReportsScreenState extends State<ReportsScreen>
           fontWeight: FontWeight.w600,
           fontSize: isMobile ? 12 : 13,
         ),
+        // Inner radius = frame radius (12) − frame padding (2).
         indicator: BoxDecoration(
           color: AppTheme.primaryColor,
-          borderRadius: radius,
+          borderRadius: BorderRadius.circular(10),
         ),
         tabs: tabs
             .map(
               (tab) => Tab(
                 height: isMobile ? 30 : 34,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 15),
-                  child: Text(tab.label),
+                  padding: EdgeInsets.symmetric(horizontal: isMobile ? 10 : 14),
+                  child: Text(tab.label, maxLines: 1, softWrap: false),
                 ),
               ),
             )
@@ -1998,9 +2023,14 @@ class _ReportsScreenState extends State<ReportsScreen>
       ),
       child: TabBar(
         isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        padding: EdgeInsets.zero,
+        indicatorSize: TabBarIndicatorSize.tab,
         dividerColor: Colors.transparent,
+        overlayColor: _tabOverlayColor(),
+        splashBorderRadius: BorderRadius.circular(10),
         labelPadding: EdgeInsets.symmetric(
-          horizontal: isMobile ? 10 : 12,
+          horizontal: isMobile ? 4 : 6,
         ),
         labelColor: Colors.white,
         unselectedLabelColor: Colors.grey[800],
@@ -2014,7 +2044,7 @@ class _ReportsScreenState extends State<ReportsScreen>
         ),
         indicator: BoxDecoration(
           color: AppTheme.primaryColor,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
         ),
         tabs: labels
             .map(

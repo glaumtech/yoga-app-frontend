@@ -668,6 +668,17 @@ class _UploadPanel extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (controller.canDownloadWinnerCertificate) ...[
+                  const SizedBox(height: 16),
+                  PrimaryButton(
+                    text: 'Download winner certificate',
+                    icon: Icons.emoji_events_outlined,
+                    isLoading: controller.isDownloadingWinnerCertificate.value,
+                    onPressed: controller.isDownloadingWinnerCertificate.value
+                        ? null
+                        : controller.downloadWinnerCertificate,
+                  ),
+                ],
                 if (controller.canDownloadCertificate ||
                     controller.certificatePendingMessage.isNotEmpty) ...[
                   const SizedBox(height: 16),
@@ -811,6 +822,19 @@ class _UploadPanel extends StatelessWidget {
                       height: 1.35,
                     ),
                   ),
+                  if (controller.canDownloadWinnerCertificate) ...[
+                    const SizedBox(height: 16),
+                    PrimaryButton(
+                      text: 'Download winner certificate',
+                      icon: Icons.emoji_events_outlined,
+                      isLoading:
+                          controller.isDownloadingWinnerCertificate.value,
+                      onPressed:
+                          controller.isDownloadingWinnerCertificate.value
+                              ? null
+                              : controller.downloadWinnerCertificate,
+                    ),
+                  ],
                   if (controller.canDownloadCertificate) ...[
                     const SizedBox(height: 16),
                     PrimaryButton(

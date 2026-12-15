@@ -209,6 +209,7 @@ class SponsorCreateScreen extends StatelessWidget {
         const SizedBox(height: 8),
         Obx(
           () => DropdownButtonFormField<int>(
+            isExpanded: true,
             value: controller.selectedNumberOfStudents.value > 0
                 ? controller.selectedNumberOfStudents.value
                 : null,

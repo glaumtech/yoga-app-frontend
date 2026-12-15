@@ -60,13 +60,13 @@ class HomeLandingNavBar extends StatelessWidget implements PreferredSizeWidget {
       _LandingNavItem(
         label: 'Competitions',
         icon: Icons.emoji_events_outlined,
-        onTap: () => context.push(AppRoutes.competitions),
+        onTap: () => context.go(AppRoutes.competitions),
         isActive: (state) => _isCompetitionsRoute(state),
       ),
       _LandingNavItem(
         label: 'Results',
         icon: Icons.leaderboard_outlined,
-        onTap: () => context.push(
+        onTap: () => context.go(
           AppRoutes.competitionsList(status: 'completed'),
         ),
         isActive: (state) => _isResultsRoute(state),
@@ -74,19 +74,19 @@ class HomeLandingNavBar extends StatelessWidget implements PreferredSizeWidget {
       _LandingNavItem(
         label: 'About Us',
         icon: Icons.info_outline,
-        onTap: () => context.push(AppRoutes.about),
+        onTap: () => context.go(AppRoutes.about),
         isActive: (state) => state.uri.path == AppRoutes.about,
       ),
       _LandingNavItem(
         label: 'Contact Us',
         icon: Icons.mail_outline,
-        onTap: () => context.push(AppRoutes.contact),
+        onTap: () => context.go(AppRoutes.contact),
         isActive: (state) => state.uri.path == AppRoutes.contact,
       ),
       _LandingNavItem(
         label: 'Online Participant login',
         icon: Icons.videocam_outlined,
-        onTap: () => context.push(AppRoutes.participantVideoUpload),
+        onTap: () => context.go(AppRoutes.participantVideoUpload),
         isActive: (state) =>
             state.uri.path == AppRoutes.participantVideoUpload ||
             state.uri.path.startsWith('${AppRoutes.participantVideoUpload}/'),

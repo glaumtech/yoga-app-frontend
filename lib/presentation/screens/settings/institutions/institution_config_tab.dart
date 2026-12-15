@@ -363,6 +363,7 @@ class _CategoriesTab extends StatelessWidget {
             Obx(() {
               final types = controller.types;
               return DropdownButtonFormField<int>(
+                isExpanded: true,
                 value: controller.selectedTypeId.value,
                 items: types
                     .map(

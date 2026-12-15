@@ -52,10 +52,13 @@ class BulkRegistrationScreen extends StatelessWidget {
   }) {
     return InputDecoration(
       border: const OutlineInputBorder(),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-      isDense: false,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+      isDense: true,
       suffixIcon: suffixIcon,
+      suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
       hintText: hintText,
+      hintMaxLines: 1,
+      hintStyle: TextStyle(fontSize: 12, color: Colors.grey[600]),
     );
   }
 
@@ -891,10 +894,11 @@ class BulkRegistrationScreen extends StatelessWidget {
         style: const TextStyle(fontSize: 12, color: Colors.black),
         decoration: isMobile
             ? const InputDecoration(border: OutlineInputBorder(), isDense: true)
-            : BulkRegistrationScreen._bulkTableFieldDecoration(
-                hintText: 'Select',
-              ),
-        hint: const Text('Select', style: TextStyle(fontSize: 12)),
+            : BulkRegistrationScreen._bulkTableFieldDecoration(),
+        iconSize: 20,
+        hint: _cellText('Select', color: Colors.grey[600]),
+        selectedItemBuilder: (_) =>
+            options.map((o) => _cellText(o.displayLabel)).toList(),
         items: options.map((option) {
           return DropdownMenuItem<String>(
             value: option.valueKey,
@@ -924,6 +928,90 @@ class BulkRegistrationScreen extends StatelessWidget {
     });
   }
 
+  // Shared column flex for header and rows, so labels sit over their fields.
+  static const int _kFlexName = 3;
+  static const int _kFlexPhone = 2;
+  static const int _kFlexDob = 2;
+  static const int _kFlexSex = 2;
+  static const int _kFlexCategory = 3;
+  static const int _kFlexGroup = 3;
+  static const int _kFlexPhoto = 2;
+  static const int _kFlexAddress = 4;
+  static const double _kBulkCellGap = 8;
+  static const double _kBulkActionWidth = 40;
+  static const double _kBulkTableMinWidth = 980;
+  static const double _kBulkTableMinWidthWithAddress = 1200;
+  static final ScrollController _bulkTableScrollController = ScrollController();
+
+  static Widget _gap() => const SizedBox(width: _kBulkCellGap);
+
+  Widget _headerCell(String label, int flex, {String? tooltip}) {
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontWeight: FontWeight.bold,
+        fontSize: 13,
+        letterSpacing: 0.3,
+      ),
+    );
+    return Expanded(
+      flex: flex,
+      child: tooltip == null ? text : Tooltip(message: tooltip, child: text),
+    );
+  }
+
+  Widget _buildTableHeader(bool showAddress) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryColor.withOpacity(0.1),
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(8),
+          topRight: Radius.circular(8),
+        ),
+      ),
+      child: Row(
+        children: [
+          _headerCell('NAME', _kFlexName),
+          _gap(),
+          _headerCell('PHONE', _kFlexPhone),
+          _gap(),
+          _headerCell('D.O.B', _kFlexDob),
+          _gap(),
+          _headerCell('SEX', _kFlexSex),
+          _gap(),
+          _headerCell('CATEGORY', _kFlexCategory),
+          _gap(),
+          _headerCell('GROUP', _kFlexGroup),
+          _gap(),
+          _headerCell('PHOTO *', _kFlexPhoto),
+          if (showAddress) ...[
+            _gap(),
+            _headerCell(
+              'POSTAL ADDRESS',
+              _kFlexAddress,
+              tooltip: 'Certificate is posted to this address (open category)',
+            ),
+          ],
+          const SizedBox(width: _kBulkActionWidth),
+        ],
+      ),
+    );
+  }
+
+  /// Single-line text for dropdown values / hints inside a table cell.
+  static Widget _cellText(String text, {Color? color}) {
+    return Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 12, color: color ?? Colors.black87),
+    );
+  }
+
   Widget _buildParticipantsTable(
     BuildContext context,
     ParticipantController controller,
@@ -934,88 +1022,69 @@ class BulkRegistrationScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Table Header
-        if (!isMobile)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.primaryColor.withOpacity(0.1),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(8),
-                topRight: Radius.circular(8),
-              ),
-            ),
-            child: Row(
+        if (isMobile)
+          Obx(
+            () => Column(
               children: [
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    'NAME',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    'PHONE',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'D.O.B',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'SEX',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    'CATEGORY',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'GROUP',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    'PHOTO *',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                const SizedBox(width: 40),
+                ...controller.bulkRegistrationRows.asMap().entries.map((entry) {
+                  return _buildTableRow(
+                    context,
+                    controller,
+                    competitionController,
+                    entry.key,
+                    entry.value,
+                    isMobile,
+                    isTablet,
+                  );
+                }),
               ],
             ),
-          ),
-        // Table Rows
-        Obx(
-          () => Column(
-            children: [
-              ...controller.bulkRegistrationRows.asMap().entries.map((entry) {
-                final index = entry.key;
-                final row = entry.value;
-                return _buildTableRow(
-                  context,
-                  controller,
-                  competitionController,
-                  index,
-                  row,
-                  isMobile,
-                  isTablet,
+          )
+        else
+          Obx(() {
+            final showAddress = controller.bulkShowsPostalAddressColumn;
+            final minWidth = showAddress
+                ? _kBulkTableMinWidthWithAddress
+                : _kBulkTableMinWidth;
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final tableWidth = constraints.maxWidth < minWidth
+                    ? minWidth
+                    : constraints.maxWidth;
+                final table = SizedBox(
+                  width: tableWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildTableHeader(showAddress),
+                      ...controller.bulkRegistrationRows.asMap().entries.map(
+                        (entry) => _buildTableRow(
+                          context,
+                          controller,
+                          competitionController,
+                          entry.key,
+                          entry.value,
+                          isMobile,
+                          isTablet,
+                        ),
+                      ),
+                    ],
+                  ),
                 );
-              }).toList(),
-            ],
-          ),
-        ),
+                if (tableWidth <= constraints.maxWidth) return table;
+                return Scrollbar(
+                  controller: _bulkTableScrollController,
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
+                    controller: _bulkTableScrollController,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: table,
+                  ),
+                );
+              },
+            );
+          }),
         if (embeddedInLandingPage) ...[
           const SizedBox(height: 20),
           RegistrationTermsSection(
@@ -1393,6 +1462,7 @@ class BulkRegistrationScreen extends StatelessWidget {
                         ? row.gender.value
                         : null;
                     return DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: selected,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
@@ -1440,6 +1510,27 @@ class BulkRegistrationScreen extends StatelessWidget {
                   'PHOTO *',
                   _buildPhotoField(context, controller, row, isMobile),
                 ),
+                if (controller.bulkRowRequiresPostalAddress(row)) ...[
+                  const SizedBox(height: 12),
+                  _buildMobileField(
+                    'POSTAL ADDRESS *',
+                    TextFormField(
+                      controller: row.addressController,
+                      readOnly: readOnly,
+                      minLines: 2,
+                      maxLines: 4,
+                      maxLength: 500,
+                      keyboardType: TextInputType.streetAddress,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        hintText: 'Door no, street, area, city, PIN code',
+                        helperText: 'Certificate will be posted here',
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1449,157 +1540,201 @@ class BulkRegistrationScreen extends StatelessWidget {
 
     return Obx(() {
       final readOnly = row.isRegistered.value;
+      final showAddress = controller.bulkShowsPostalAddressColumn;
+      final needsAddress = controller.bulkRowRequiresPostalAddress(row);
+
+      Widget cell(int flex, Widget child) => Expanded(
+        flex: flex,
+        child: SizedBox(height: _kBulkTableFieldHeight, child: child),
+      );
+
       return Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: readOnly ? AppTheme.primaryColor.withOpacity(0.06) : null,
           border: Border(bottom: BorderSide(color: Colors.grey[300]!)),
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             // NAME
-            Expanded(
-              flex: 2,
-              child: SizedBox(
-                height: _kBulkTableFieldHeight,
-                child: TextFormField(
-                  controller: row.nameController,
-                  readOnly: readOnly,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: _bulkTableFieldDecoration(),
-                ),
+            cell(
+              _kFlexName,
+              TextFormField(
+                controller: row.nameController,
+                readOnly: readOnly,
+                textCapitalization: TextCapitalization.characters,
+                style: const TextStyle(fontSize: 12),
+                decoration: _bulkTableFieldDecoration(hintText: 'Full name'),
               ),
             ),
-            const SizedBox(width: 8),
+            _gap(),
             // PHONE
-            Expanded(
-              flex: 2,
-              child: SizedBox(
-                height: _kBulkTableFieldHeight,
-                child: TextFormField(
-                  controller: row.phoneController,
-                  readOnly: readOnly,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  maxLength: 10,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: _bulkTableFieldDecoration(
-                    hintText: '10 digits',
-                  ).copyWith(counterText: ''),
-                ),
+            cell(
+              _kFlexPhone,
+              TextFormField(
+                controller: row.phoneController,
+                readOnly: readOnly,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                maxLength: 10,
+                style: const TextStyle(fontSize: 12),
+                decoration: _bulkTableFieldDecoration(
+                  hintText: '10 digits',
+                ).copyWith(counterText: ''),
               ),
             ),
-            const SizedBox(width: 8),
+            _gap(),
             // D.O.B
-            Expanded(
-              child: SizedBox(
-                height: _kBulkTableFieldHeight,
-                child: InkWell(
-                  onTap: readOnly ? null : () => _selectDate(context, row),
-                  child: InputDecorator(
-                    decoration: _bulkTableFieldDecoration(
-                      suffixIcon: const Icon(Icons.calendar_today, size: 18),
-                      hintText: 'Select',
+            cell(
+              _kFlexDob,
+              InkWell(
+                onTap: readOnly ? null : () => _selectDate(context, row),
+                borderRadius: BorderRadius.circular(4),
+                child: InputDecorator(
+                  isEmpty: false,
+                  decoration: _bulkTableFieldDecoration(
+                    suffixIcon: Icon(
+                      Icons.calendar_today,
+                      size: 16,
+                      color: Colors.grey[700],
                     ),
-                    child: Obx(
-                      () => Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          row.dateOfBirth.value != null
-                              ? DateFormat(
-                                  'dd/MM/yyyy',
-                                ).format(row.dateOfBirth.value!)
-                              : 'Select',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: row.dateOfBirth.value != null
-                                ? Colors.black
-                                : Colors.grey[600],
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                  ),
+                  child: Obx(
+                    () => _cellText(
+                      row.dateOfBirth.value != null
+                          ? DateFormat('dd/MM/yyyy')
+                              .format(row.dateOfBirth.value!)
+                          : 'Select',
+                      color: row.dateOfBirth.value != null
+                          ? Colors.black87
+                          : Colors.grey[600],
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            _gap(),
             // SEX
-            Expanded(
-              child: SizedBox(
-                height: _kBulkTableFieldHeight,
-                child: Obx(() {
-                  final options = _sexOptionsForRow(
-                    controller,
-                    competitionController,
-                    row,
-                  );
-                  final selected = options.contains(row.gender.value)
-                      ? row.gender.value
-                      : null;
-                  return DropdownButtonFormField<String>(
-                    value: selected,
-                    isExpanded: true,
-                    style: const TextStyle(fontSize: 12, color: Colors.black),
-                    decoration: _bulkTableFieldDecoration(hintText: 'Select'),
-                    items: options.map((gender) {
-                      return DropdownMenuItem<String>(
-                        value: gender,
-                        child: Text(
-                          gender,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: readOnly
-                        ? null
-                        : (value) {
-                            if (value != null) {
-                              row.gender.value = value;
-                            }
-                          },
-                  );
-                }),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              flex: 2,
-              child: SizedBox(
-                height: _kBulkTableFieldHeight,
-                child: _buildRowCategoryField(
+            cell(
+              _kFlexSex,
+              Obx(() {
+                final options = _sexOptionsForRow(
                   controller,
                   competitionController,
                   row,
-                  isMobile: false,
-                ),
+                );
+                final selected = options.contains(row.gender.value)
+                    ? row.gender.value
+                    : null;
+                return DropdownButtonFormField<String>(
+                  value: selected,
+                  isExpanded: true,
+                  iconSize: 20,
+                  style: const TextStyle(fontSize: 12, color: Colors.black),
+                  decoration: _bulkTableFieldDecoration(),
+                  hint: _cellText('Select', color: Colors.grey[600]),
+                  selectedItemBuilder: (_) =>
+                      options.map((g) => _cellText(g)).toList(),
+                  items: options.map((gender) {
+                    return DropdownMenuItem<String>(
+                      value: gender,
+                      child: Text(gender, style: const TextStyle(fontSize: 12)),
+                    );
+                  }).toList(),
+                  onChanged: readOnly
+                      ? null
+                      : (value) {
+                          if (value != null) row.gender.value = value;
+                        },
+                );
+              }),
+            ),
+            _gap(),
+            // CATEGORY
+            cell(
+              _kFlexCategory,
+              _buildRowCategoryField(
+                controller,
+                competitionController,
+                row,
+                isMobile: false,
               ),
             ),
-            const SizedBox(width: 8),
+            _gap(),
             // GROUP
-            Expanded(
-              child: SizedBox(
-                height: _kBulkTableFieldHeight,
-                child: _buildGroupDropdown(
-                  context,
-                  controller,
-                  competitionController,
-                  row,
-                  isMobile,
+            cell(
+              _kFlexGroup,
+              _buildGroupDropdown(
+                context,
+                controller,
+                competitionController,
+                row,
+                isMobile,
+              ),
+            ),
+            _gap(),
+            // PHOTO
+            cell(
+              _kFlexPhoto,
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: _buildPhotoField(context, controller, row, isMobile),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            // PHOTO
-            Expanded(
-              child: _buildPhotoField(context, controller, row, isMobile),
-            ),
-            IconButton(
-              tooltip: 'Remove entry',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => controller.removeBulkRegistrationRow(index),
-              icon: const Icon(Icons.delete_outline, color: Colors.red),
+            // POSTAL ADDRESS
+            if (showAddress) ...[
+              _gap(),
+              cell(
+                _kFlexAddress,
+                needsAddress
+                    ? Tooltip(
+                        message: row.addressController.text.trim().isEmpty
+                            ? 'Door no, street, area, city, PIN code'
+                            : row.addressController.text.trim(),
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: TextFormField(
+                          controller: row.addressController,
+                          readOnly: readOnly,
+                          maxLength: 500,
+                          keyboardType: TextInputType.streetAddress,
+                          textCapitalization: TextCapitalization.words,
+                          style: const TextStyle(fontSize: 12),
+                          decoration: _bulkTableFieldDecoration(
+                            hintText: 'Door no, street, city, PIN',
+                          ).copyWith(counterText: ''),
+                        ),
+                      )
+                    : InputDecorator(
+                        decoration: _bulkTableFieldDecoration().copyWith(
+                          filled: true,
+                          fillColor: Colors.grey[100],
+                          enabledBorder: OutlineInputBorder(
+                            borderSide: BorderSide(color: Colors.grey[300]!),
+                          ),
+                        ),
+                        child: _cellText(
+                          row.category.value.trim().isEmpty
+                              ? 'Select a category first'
+                              : 'Not needed for this category',
+                          color: Colors.grey[500],
+                        ),
+                      ),
+              ),
+            ],
+            SizedBox(
+              width: _kBulkActionWidth,
+              child: IconButton(
+                tooltip: 'Remove entry',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                onPressed: () => controller.removeBulkRegistrationRow(index),
+                icon: const Icon(Icons.delete_outline, color: Colors.red),
+              ),
             ),
           ],
         ),
@@ -1706,8 +1841,11 @@ class BulkRegistrationScreen extends StatelessWidget {
                 ),
                 isDense: true,
               )
-            : _bulkTableFieldDecoration(hintText: 'Select'),
-        hint: Text('Select', style: TextStyle(fontSize: isMobile ? 12 : 12)),
+            : _bulkTableFieldDecoration(),
+        iconSize: 20,
+        hint: _cellText('Select', color: Colors.grey[600]),
+        selectedItemBuilder: (_) =>
+            allGroupsWithStage.map((g) => _cellText(g)).toList(),
         menuMaxHeight: 320,
         items: allGroupsWithStage.map((formattedGroup) {
           return DropdownMenuItem<String>(
@@ -1744,8 +1882,12 @@ class BulkRegistrationScreen extends StatelessWidget {
     bool isMobile,
   ) {
     return Obx(
-      () => Column(
+      () => Flex(
+        direction: isMobile ? Axis.vertical : Axis.horizontal,
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: isMobile
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
         children: [
           OutlinedButton(
             onPressed: row.isRegistered.value
@@ -1763,10 +1905,10 @@ class BulkRegistrationScreen extends StatelessWidget {
           if (row.photoFile.value != null ||
               row.photoXFile.value != null ||
               row.photoBytes.value != null) ...[
-            const SizedBox(height: 4),
+            const SizedBox(width: 6, height: 4),
             Container(
-              width: 40,
-              height: 40,
+              width: isMobile ? 40 : 34,
+              height: isMobile ? 40 : 34,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: Colors.grey[300]!),

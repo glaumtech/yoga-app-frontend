@@ -285,6 +285,7 @@ class EndPoints {
   static String stateCreate = '/state';
   static String stateById(int id) => '/state/$id';
   static String cityList = '/city';
+  static String locationCounts = '/city/counts';
   static String cityCreate = '/city';
   static String cityById(int id) => '/city/$id';
   static String locationImport = '/city/import';
@@ -365,6 +366,12 @@ class EndPoints {
 
   static String competitionParticipantECertificatePrint(int competitionId) =>
       '/reports/competition/$competitionId/print/participant-e-certificate';
+
+  /// Prize winner downloads their own prize certificate.
+  static String competitionParticipantWinnerCertificatePrint(
+    int competitionId,
+  ) =>
+      '/reports/competition/$competitionId/print/participant-winner-certificate';
 
   static String organizationReport(int organizationId) =>
       '/reports/organization/$organizationId';

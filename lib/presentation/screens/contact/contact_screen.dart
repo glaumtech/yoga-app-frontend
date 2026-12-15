@@ -408,20 +408,36 @@ class _ContactScreenState extends State<ContactScreen> {
                 isMobile: MediaQuery.sizeOf(context).width < HomeLayout.mobile,
                 children: [
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     value: _userType,
                     decoration: _fieldDecoration('User Type'),
                     hint: const Text('Select'),
                     items: _userTypes
-                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                        .map((e) => DropdownMenuItem(
+                              value: e,
+                              child: Text(
+                                e,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ))
                         .toList(),
                     onChanged: (v) => setState(() => _userType = v),
                   ),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     value: _querySubtype,
                     decoration: _fieldDecoration('Query Subtype'),
                     hint: const Text('Select'),
                     items: _querySubtypes
-                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                        .map((e) => DropdownMenuItem(
+                              value: e,
+                              child: Text(
+                                e,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ))
                         .toList(),
                     onChanged: (v) => setState(() => _querySubtype = v),
                   ),

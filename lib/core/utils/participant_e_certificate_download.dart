@@ -69,3 +69,46 @@ Future<void> downloadParticipantECertificate(
     );
   }
 }
+
+/// Downloads the prize winner's own prize certificate PDF.
+Future<void> downloadParticipantWinnerCertificate(
+  BuildContext context,
+  ParticipantModel participant, {
+  required int competitionId,
+}) async {
+  final registrationId = int.tryParse(participant.id ?? '');
+  if (registrationId == null) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Missing data for certificate download')),
+      );
+    }
+    return;
+  }
+
+  final resp = await ReportsRepository().getParticipantWinnerCertificatePdf(
+    competitionId,
+    participantRegistrationId: registrationId,
+  );
+  if (!resp.success || resp.data == null) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(resp.message ?? 'Failed to download winner certificate'),
+        ),
+      );
+    }
+    return;
+  }
+
+  await ReportsParticipantsTabLogic.downloadReportPdfBytes(
+    resp.data!,
+    'winner_certificate_${competitionId}_$registrationId.pdf',
+  );
+
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Winner certificate download started')),
+    );
+  }
+}

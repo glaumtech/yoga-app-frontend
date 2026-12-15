@@ -218,6 +218,12 @@ class ParticipantVideoSession {
   final int? groupId;
   final bool optForECertificate;
   final bool certificateAvailable;
+
+  /// Prize winner can download their own prize certificate.
+  final bool winnerCertificateAvailable;
+
+  /// Category offers the participation certificate at all.
+  final bool participationCertificateEnabled;
   final int? durationDays;
   final DateTime? certificateAvailableOn;
   final List<ParticipantVideoModel> entries;
@@ -246,6 +252,8 @@ class ParticipantVideoSession {
     this.groupId,
     this.optForECertificate = false,
     this.certificateAvailable = false,
+    this.winnerCertificateAvailable = false,
+    this.participationCertificateEnabled = true,
     this.durationDays,
     this.certificateAvailableOn,
     this.entries = const [],
@@ -321,6 +329,8 @@ class ParticipantVideoSession {
     int? groupId,
     bool? optForECertificate,
     bool? certificateAvailable,
+    bool? winnerCertificateAvailable,
+    bool? participationCertificateEnabled,
     int? durationDays,
     DateTime? certificateAvailableOn,
     List<ParticipantVideoModel>? entries,
@@ -350,6 +360,10 @@ class ParticipantVideoSession {
       groupId: groupId ?? this.groupId,
       optForECertificate: optForECertificate ?? this.optForECertificate,
       certificateAvailable: certificateAvailable ?? this.certificateAvailable,
+      winnerCertificateAvailable:
+          winnerCertificateAvailable ?? this.winnerCertificateAvailable,
+      participationCertificateEnabled: participationCertificateEnabled ??
+          this.participationCertificateEnabled,
       durationDays: durationDays ?? this.durationDays,
       certificateAvailableOn:
           certificateAvailableOn ?? this.certificateAvailableOn,
@@ -450,6 +464,9 @@ class ParticipantVideoSession {
           : int.tryParse(json['groupId']?.toString() ?? ''),
       optForECertificate: json['optForECertificate'] == true,
       certificateAvailable: json['certificateAvailable'] == true,
+      winnerCertificateAvailable: json['winnerCertificateAvailable'] == true,
+      participationCertificateEnabled:
+          json['participationCertificateEnabled'] != false,
       durationDays: json['durationDays'] is int
           ? json['durationDays'] as int
           : int.tryParse(json['durationDays']?.toString() ?? ''),

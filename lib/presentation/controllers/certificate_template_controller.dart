@@ -3,7 +3,9 @@ import 'package:get/get.dart';
 
 import '../../core/navigation/root_scaffold_messenger_key.dart';
 import '../../data/models/certificate_template_model.dart';
+import '../../data/models/competition_option_model.dart';
 import '../../data/repositories/certificate_template_repository.dart';
+import '../../data/repositories/competition_repository.dart';
 
 /// Preset keys sent to the server for PDF background / frame styling.
 /// Matches “Test type” style dropdown on template creation screens.
@@ -23,8 +25,53 @@ const List<({String value, String label})> kCertificateBackgroundPresets = [
   (value: 'CUSTOM_IMAGE', label: 'Custom image (URL below)'),
 ];
 
+/// A competition the template can be limited to (for the competition picker).
+class CertificateCompetitionOption {
+  final int id;
+  final String name;
+  final DateTime? startDate;
+  final DateTime? endDate;
+
+  const CertificateCompetitionOption({
+    required this.id,
+    required this.name,
+    this.startDate,
+    this.endDate,
+  });
+}
+
 class CertificateTemplateController extends GetxController {
   final CertificateTemplateRepository _repo = CertificateTemplateRepository();
+  final CompetitionRepository _competitionRepo = CompetitionRepository();
+
+  /// All master categories (for the "Applies to categories" picker).
+  final RxList<CompetitionOptionModel> categories =
+      <CompetitionOptionModel>[].obs;
+
+  /// Categories the template being edited is linked to. Empty = general template.
+  final RxList<int> selectedCategoryIds = <int>[].obs;
+
+  /// Competitions for the optional "Competition" filter.
+  final RxList<CertificateCompetitionOption> competitions =
+      <CertificateCompetitionOption>[].obs;
+
+  /// Download options of the template being edited.
+  final RxBool participationCertificateEnabled = true.obs;
+  final RxBool winnerCertificateEnabled = false.obs;
+
+  /// Competition the template being edited is limited to. Null = all competitions.
+  final RxnInt selectedCompetitionId = RxnInt();
+
+  /// Categories configured for [selectedCompetitionId] (empty when none chosen).
+  final RxList<CompetitionOptionModel> competitionCategories =
+      <CompetitionOptionModel>[].obs;
+  final RxBool isLoadingCompetitionCategories = false.obs;
+
+  /// Categories to offer in the picker: the competition's own when one is chosen.
+  List<CompetitionOptionModel> get pickableCategories =>
+      selectedCompetitionId.value != null && competitionCategories.isNotEmpty
+      ? competitionCategories
+      : categories;
 
   final RxBool isLoading = false.obs;
   final RxBool isSaving = false.obs;
@@ -85,6 +132,139 @@ class CertificateTemplateController extends GetxController {
   void onInit() {
     super.onInit();
     load();
+    loadCategories();
+    loadCompetitions();
+  }
+
+  Future<void> loadCompetitions() async {
+    final res = await _competitionRepo.getAllCompetitions(
+      limit: 500,
+      sortBy: 'createdAt',
+      order: 'desc',
+    );
+    if (!res.success || res.data == null) return;
+    final rows = <CertificateCompetitionOption>[];
+    for (final comp in res.data!.competitions) {
+      final id = int.tryParse(comp.id ?? '');
+      if (id != null) {
+        rows.add(
+          CertificateCompetitionOption(
+            id: id,
+            name: comp.competitionName,
+            startDate: comp.eventStartDate,
+            endDate: comp.eventEndDate,
+          ),
+        );
+      }
+    }
+    competitions.assignAll(rows);
+  }
+
+  String competitionName(int id) {
+    for (final c in competitions) {
+      if (c.id == id) return c.name;
+    }
+    for (final t in templates) {
+      if (t.competitionId == id && t.competitionName.isNotEmpty) {
+        return t.competitionName;
+      }
+    }
+    return '#$id';
+  }
+
+  Future<void> _loadCompetitionCategories(int? competitionId) async {
+    if (competitionId == null) {
+      competitionCategories.clear();
+      return;
+    }
+    isLoadingCompetitionCategories.value = true;
+    try {
+      final res = await _competitionRepo.getCategoriesByCompetition(
+        competitionId,
+      );
+      // Ignore a late answer for a competition that is no longer selected.
+      if (selectedCompetitionId.value != competitionId) return;
+      if (res.success && res.data != null) {
+        final seen = <int>{};
+        competitionCategories.assignAll(
+          res.data!.where((c) => seen.add(c.id)).toList()..sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+          ),
+        );
+      } else {
+        competitionCategories.clear();
+      }
+    } finally {
+      isLoadingCompetitionCategories.value = false;
+    }
+  }
+
+  /// Limits the template to one competition (null = all competitions).
+  /// Categories that the competition does not have are dropped.
+  Future<void> setSelectedCompetition(int? competitionId) async {
+    selectedCompetitionId.value = competitionId;
+    await _loadCompetitionCategories(competitionId);
+    if (competitionId != null && competitionCategories.isNotEmpty) {
+      final allowed = competitionCategories.map((c) => c.id).toSet();
+      selectedCategoryIds.removeWhere((id) => !allowed.contains(id));
+    }
+  }
+
+  Future<void> loadCategories() async {
+    final res = await _competitionRepo.getAllCategories();
+    if (res.success && res.data != null) {
+      final rows = [...res.data!]
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      categories.assignAll(rows);
+    }
+  }
+
+  String categoryName(int id) {
+    for (final c in categories) {
+      if (c.id == id) return c.name;
+    }
+    for (final c in competitionCategories) {
+      if (c.id == id) return c.name;
+    }
+    return '#$id';
+  }
+
+  void toggleCategory(int id, bool selected) {
+    if (selected) {
+      if (!selectedCategoryIds.contains(id)) selectedCategoryIds.add(id);
+    } else {
+      selectedCategoryIds.remove(id);
+    }
+  }
+
+  void setSelectedCategories(Iterable<int> ids) {
+    selectedCategoryIds.assignAll(ids.toSet().toList()..sort());
+  }
+
+  /// Label for a template in the picker,
+  /// e.g. "Gold · 108 Days Challenge · Under 10, Under 12".
+  String templateLabel(CertificateTemplateModel t) {
+    final parts = <String>[
+      t.templateName,
+    ];
+    if (t.competitionId != null) {
+      parts.add(
+        t.competitionName.isNotEmpty
+            ? t.competitionName
+            : competitionName(t.competitionId!),
+      );
+    }
+    if (t.categoryIds.isEmpty) {
+      parts.add(
+        t.competitionId == null ? 'All categories' : 'All its categories',
+      );
+    } else {
+      final names = t.categoryNames.isNotEmpty
+          ? t.categoryNames
+          : t.categoryIds.map(categoryName).toList();
+      parts.add(names.join(', '));
+    }
+    return parts.join(' · ');
   }
 
   @override
@@ -195,6 +375,11 @@ class CertificateTemplateController extends GetxController {
       possessivePronounDefault.text = 'Her';
     }
     templateBody.text = m.templateBody;
+    selectedCategoryIds.assignAll(m.categoryIds);
+    selectedCompetitionId.value = m.competitionId;
+    participationCertificateEnabled.value = m.participationCertificateEnabled;
+    winnerCertificateEnabled.value = m.winnerCertificateEnabled;
+    _loadCompetitionCategories(m.competitionId);
   }
 
   CertificateTemplateModel _readModel() {
@@ -238,6 +423,10 @@ class CertificateTemplateController extends GetxController {
           ? 'FEMALE'
           : 'MALE',
       templateBody: templateBody.text,
+      categoryIds: selectedCategoryIds.toList(),
+      competitionId: selectedCompetitionId.value,
+      participationCertificateEnabled: participationCertificateEnabled.value,
+      winnerCertificateEnabled: winnerCertificateEnabled.value,
     );
   }
 

@@ -9,6 +9,9 @@ class BulkRegistrationRow {
   final TextEditingController nameController;
   final TextEditingController phoneController;
   final TextEditingController dateOfBirthController;
+
+  /// Where to post the certificate (OPEN category, certificate-by-post categories).
+  final TextEditingController addressController;
   final Rx<DateTime?> dateOfBirth;
   final RxString gender;
   final RxString category;
@@ -24,6 +27,7 @@ class BulkRegistrationRow {
     TextEditingController? nameController,
     TextEditingController? phoneController,
     TextEditingController? dateOfBirthController,
+    TextEditingController? addressController,
     DateTime? dateOfBirth,
     String? gender,
     String? category,
@@ -37,6 +41,7 @@ class BulkRegistrationRow {
   })  : nameController = nameController ?? TextEditingController(),
         phoneController = phoneController ?? TextEditingController(),
         dateOfBirthController = dateOfBirthController ?? TextEditingController(),
+        addressController = addressController ?? TextEditingController(),
         dateOfBirth = Rx<DateTime?>(dateOfBirth),
         gender = RxString(gender ?? ''),
         category = RxString(category ?? ''),
@@ -52,6 +57,7 @@ class BulkRegistrationRow {
     nameController.dispose();
     phoneController.dispose();
     dateOfBirthController.dispose();
+    addressController.dispose();
   }
 
   /// Null when the phone is a usable 10-digit number.
@@ -85,6 +91,7 @@ class BulkRegistrationRow {
     TextEditingController? nameController,
     TextEditingController? phoneController,
     TextEditingController? dateOfBirthController,
+    TextEditingController? addressController,
     DateTime? dateOfBirth,
     String? gender,
     String? category,
@@ -99,6 +106,7 @@ class BulkRegistrationRow {
       nameController: nameController ?? this.nameController,
       phoneController: phoneController ?? this.phoneController,
       dateOfBirthController: dateOfBirthController ?? this.dateOfBirthController,
+      addressController: addressController ?? this.addressController,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth.value,
       gender: gender ?? this.gender.value,
       category: category ?? this.category.value,

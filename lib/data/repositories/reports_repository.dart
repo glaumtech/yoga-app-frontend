@@ -708,6 +708,55 @@ class ReportsRepository {
     }
   }
 
+  /// Prize winner's own prize certificate (category option "Winner certificate").
+  Future<ApiResponse<Uint8List>> getParticipantWinnerCertificatePdf(
+    int competitionId, {
+    required int participantRegistrationId,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        BaseUrl.baseUrl +
+            EndPoints.competitionParticipantWinnerCertificatePrint(
+              competitionId,
+            ) +
+            '?participantRegistrationId=$participantRegistrationId',
+      );
+      final token = StorageService.getString(AppConstants.tokenKey);
+      final headers = <String, String>{
+        'Accept': 'application/pdf',
+        'Content-Type': 'application/json',
+      };
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(BaseUrl.apiTimeout);
+      if (response.statusCode == 200) {
+        return ApiResponse(
+          success: true,
+          data: response.bodyBytes,
+          statusCode: response.statusCode,
+        );
+      }
+      final errorBody =
+          utf8.decode(response.bodyBytes, allowMalformed: true).trim();
+      return ApiResponse(
+        success: false,
+        message: errorBody.isNotEmpty
+            ? errorBody
+            : 'Failed to download winner certificate (status ${response.statusCode})',
+        statusCode: response.statusCode,
+      );
+    } catch (e) {
+      return ApiResponse(
+        success: false,
+        message: 'Error downloading winner certificate: ${e.toString()}',
+        statusCode: 0,
+      );
+    }
+  }
+
   Future<ApiResponse<Uint8List>> getCompetitionInstitutionsPrintPdf(
     int competitionId, {
     String? institutionKind,

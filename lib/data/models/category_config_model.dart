@@ -78,6 +78,9 @@ class CompetitionCategoryConfigModel {
   List<String> topCompliments;
   List<String> nonTopCompliments;
 
+  /// Post the printed certificate; OPEN category participants then give a postal address.
+  bool certificateByPost;
+
   double feeAmount;
   /// Spot registration fee; when unset/0 and online fee is set, UI may mirror online.
   double spotFeeAmount;
@@ -154,6 +157,7 @@ class CompetitionCategoryConfigModel {
     List<VivaQuestionModel>? vivaQuestions,
     List<String>? topCompliments,
     List<String>? nonTopCompliments,
+    this.certificateByPost = false,
     this.feeAmount = 0,
     this.spotFeeAmount = 0,
     this.includeFeeInRegistration = true,
@@ -321,6 +325,7 @@ class CompetitionCategoryConfigModel {
       'Trophy',
     ];
     nonTopCompliments = <String>['e-Certificate', 'Certificate'];
+    certificateByPost = false;
     feeAmount = 0;
     spotFeeAmount = 0;
     includeFeeInRegistration = true;
@@ -747,6 +752,7 @@ class CompetitionCategoryConfigModel {
           : [],
       topCompliments: stringList(json['topCompliments']),
       nonTopCompliments: stringList(json['nonTopCompliments']),
+      certificateByPost: json['certificateByPost'] == true,
       feeAmount: json['feeAmount'] is num
           ? (json['feeAmount'] as num).toDouble()
           : double.tryParse(json['feeAmount']?.toString() ?? '') ?? 0,
@@ -838,6 +844,7 @@ class CompetitionCategoryConfigModel {
       'vivaQuestions': vivaQuestions.map((e) => e.toJson()).toList(),
       'topCompliments': topCompliments,
       'nonTopCompliments': nonTopCompliments,
+      'certificateByPost': certificateByPost,
       'feeAmount': feeAmount,
       'spotFeeAmount': spotFeeAmount > 0 ? spotFeeAmount : feeAmount,
       'includeFeeInRegistration': includeFeeInRegistration,

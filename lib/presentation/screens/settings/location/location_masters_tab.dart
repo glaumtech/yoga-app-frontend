@@ -25,7 +25,13 @@ class LocationStatesPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FormTitle(text: 'States', isMobile: isMobile, isTablet: false),
-          const SizedBox(height: 10),
+          Obx(
+            () => _countBadge(
+              shown: c.filteredStates.length,
+              total: c.states.length,
+              label: 'States',
+            ),
+          ),
           TextField(
             controller: c.stateSearchController,
             decoration: const InputDecoration(
@@ -156,7 +162,17 @@ class LocationDistrictsPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FormTitle(text: 'Districts', isMobile: isMobile, isTablet: false),
-          const SizedBox(height: 10),
+          Obx(() {
+            final stateId = c.filterDistrictStateId.value;
+            final total = stateId != null && stateId > 0
+                ? c.districts.where((d) => d.stateId == stateId).length
+                : c.districts.length;
+            return _countBadge(
+              shown: c.filteredDistricts.length,
+              total: total,
+              label: 'Districts',
+            );
+          }),
           Obx(() {
             final stateIds = c.states.map((s) => s.id).toSet();
             final filterValue = _safeIntValue(
@@ -342,7 +358,24 @@ class LocationCitiesPanel extends StatelessWidget {
             isMobile: isMobile,
             isTablet: false,
           ),
-          const SizedBox(height: 10),
+          Obx(() {
+            final stateId = c.filterCityStateId.value;
+            final districtId = c.filterCityDistrictId.value;
+            final total = c.cities
+                .where(
+                  (city) =>
+                      (stateId == null || stateId <= 0 ||
+                          city.stateId == stateId) &&
+                      (districtId == null || districtId <= 0 ||
+                          city.districtId == districtId),
+                )
+                .length;
+            return _countBadge(
+              shown: c.filteredCities.length,
+              total: total,
+              label: 'Cities',
+            );
+          }),
           Obx(() {
             final stateIds = c.states.map((s) => s.id).toSet();
             final filterValue = _safeIntValue(
@@ -945,6 +978,49 @@ int? _safeIntValue(int? value, Set<int> validIds) {
 int? _safeNullableIntValue(int? value, Set<int> validIds) {
   if (value == null) return null;
   return validIds.contains(value) ? value : null;
+}
+
+/// Right-aligned total under a list title, e.g. "36 States",
+/// or "3 of 36 States" while a search narrows the list.
+Widget _countBadge({
+  required int shown,
+  required int total,
+  required String label,
+}) {
+  final text = shown == total
+      ? '${_formatCount(total)} $label'
+      : '${_formatCount(shown)} of ${_formatCount(total)} $label';
+  return Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 8),
+    child: Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppTheme.primaryColor.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: AppTheme.primaryColor,
+            fontWeight: FontWeight.w600,
+            fontSize: 12,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+String _formatCount(int value) {
+  final text = value.toString();
+  final buffer = StringBuffer();
+  for (var i = 0; i < text.length; i++) {
+    if (i > 0 && (text.length - i) % 3 == 0) buffer.write(',');
+    buffer.write(text[i]);
+  }
+  return buffer.toString();
 }
 
 Widget _panelCard({required Widget child}) {

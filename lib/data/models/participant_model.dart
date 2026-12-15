@@ -35,6 +35,9 @@ class ParticipantModel {
   /// True when the API currently allows e-certificate download for this registration.
   /// Count: last duration day. Video: competition result publish settings.
   final bool? certificateAvailable;
+  /// True when this registration is a prize winner and may download the
+  /// winner (prize) certificate now.
+  final bool winnerCertificateAvailable;
   /// INSTITUTIONAL or OPEN
   final String registrationCategory;
   /// ONLINE or OFFLINE for the registered category.
@@ -93,6 +96,7 @@ class ParticipantModel {
     this.isSpotRegistration = false,
     this.optForECertificate = false,
     this.certificateAvailable,
+    this.winnerCertificateAvailable = false,
     this.registrationCategory = 'INSTITUTIONAL',
     this.categoryMode,
     this.onlineLoginUrl,
@@ -145,7 +149,7 @@ class ParticipantModel {
       category: (json['category'] ?? json['category'])?.toString() ?? '',
       standard: (json['standard'] ?? json['standard'])?.toString() ?? '',
       schoolName: (json['schoolName'] ?? json['school_name'])?.toString() ?? '',
-      address: (json['address'] ?? json['address'])?.toString() ?? '',
+      address: (json['postalAddress'] ?? json['address'])?.toString() ?? '',
       yogaMasterName: (json['yogaMasterName'] ??
               json['yoga_master_name'] ??
               json['yogaTeacherName'])
@@ -233,6 +237,8 @@ class ParticipantModel {
           false,
       certificateAvailable: _parseBool(json['certificateAvailable']) ??
           _parseBool(json['certificate_available']),
+      winnerCertificateAvailable:
+          _parseBool(json['winnerCertificateAvailable']) ?? false,
       registrationCategory: () {
         final raw =
             (json['registrationCategory'] ?? json['registration_category'])
@@ -359,6 +365,7 @@ class ParticipantModel {
       'optForECertificate': optForECertificate,
       if (certificateAvailable != null)
         'certificateAvailable': certificateAvailable,
+      'winnerCertificateAvailable': winnerCertificateAvailable,
       'registrationCategory': registrationCategory,
       if (categoryMode != null) 'categoryMode': categoryMode,
       if (onlineLoginUrl != null) 'onlineLoginUrl': onlineLoginUrl,
@@ -400,6 +407,7 @@ class ParticipantModel {
     bool? isSpotRegistration,
     bool? optForECertificate,
     bool? certificateAvailable,
+    bool? winnerCertificateAvailable,
     String? registrationCategory,
     String? categoryMode,
     String? onlineLoginUrl,
@@ -444,6 +452,8 @@ class ParticipantModel {
       isSpotRegistration: isSpotRegistration ?? this.isSpotRegistration,
       optForECertificate: optForECertificate ?? this.optForECertificate,
       certificateAvailable: certificateAvailable ?? this.certificateAvailable,
+      winnerCertificateAvailable:
+          winnerCertificateAvailable ?? this.winnerCertificateAvailable,
       registrationCategory: registrationCategory ?? this.registrationCategory,
       categoryMode: categoryMode ?? this.categoryMode,
       onlineLoginUrl: onlineLoginUrl ?? this.onlineLoginUrl,

@@ -87,6 +87,7 @@ String _participantsSheet({
       'Sex',
       'Category',
       'Group',
+      'Postal Address',
     ]),
   );
 
@@ -135,6 +136,7 @@ String _participantsSheet({
     <col min="3" max="3" width="16" customWidth="1"/>
     <col min="4" max="4" width="14" customWidth="1"/>
     <col min="5" max="6" width="24" customWidth="1"/>
+    <col min="7" max="7" width="48" customWidth="1"/>
   </cols>
   <sheetData>${rows.toString()}</sheetData>
   $validationXml

@@ -26,6 +26,7 @@ class ParsedBulkParticipant {
   final String categoryMode;
   final String groupName;
   final String stageName;
+  final String postalAddress;
 
   const ParsedBulkParticipant({
     required this.name,
@@ -36,6 +37,7 @@ class ParsedBulkParticipant {
     this.categoryMode = '',
     this.groupName = '',
     this.stageName = '',
+    this.postalAddress = '',
   });
 }
 
@@ -118,6 +120,10 @@ ParsedBulkRegistrationTemplate parseBulkRegistrationRows(
   final categoryModeCol = _columnIndex(headers, const ['category mode']);
   final groupCol = _columnIndex(headers, const ['group']);
   final stageCol = _columnIndex(headers, const ['stage']);
+  final addressCol = _columnIndex(
+    headers,
+    const ['postal address', 'address'],
+  );
 
   final competitionId = meta['competition id'] ?? '';
   final competitionName = meta['competition'] ?? '';
@@ -158,6 +164,7 @@ ParsedBulkRegistrationTemplate parseBulkRegistrationRows(
         ),
         groupName: _participantValue(cells, groupCol, meta['group']),
         stageName: _participantValue(cells, stageCol, meta['stage']),
+        postalAddress: _cellAt(cells, addressCol),
       ),
     );
   }

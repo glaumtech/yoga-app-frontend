@@ -52,6 +52,7 @@ class _PublicCompetitionParticipantsScreenState
   String? _error;
   String _searchQuery = '';
   int? _downloadingCertId;
+  int? _downloadingWinnerCertId;
   int? _downloadingDetailsId;
   bool _certificatesReleased = false;
   String? _registrationCode;
@@ -228,6 +229,7 @@ class _PublicCompetitionParticipantsScreenState
           ? parseBool(reg['certificateAvailable']) ||
               parseBool(reg['certificate_available'])
           : null,
+      winnerCertificateAvailable: parseBool(reg['winnerCertificateAvailable']),
       stageId: parseId(reg['stageId']),
       categoryId: parseId(reg['categoryId']),
       groupId: parseId(reg['groupId']),
@@ -249,6 +251,22 @@ class _PublicCompetitionParticipantsScreenState
     );
 
     if (mounted) setState(() => _downloadingCertId = null);
+  }
+
+  Future<void> _onDownloadWinnerCert(ParticipantModel p) async {
+    final competitionId = int.tryParse(widget.competitionId);
+    if (competitionId == null) return;
+
+    final regId = int.tryParse(p.id ?? '');
+    if (regId != null) setState(() => _downloadingWinnerCertId = regId);
+
+    await downloadParticipantWinnerCertificate(
+      context,
+      p,
+      competitionId: competitionId,
+    );
+
+    if (mounted) setState(() => _downloadingWinnerCertId = null);
   }
 
   Future<void> _onDownloadDetails(ParticipantModel p) async {
@@ -636,6 +654,11 @@ class _PublicCompetitionParticipantsScreenState
           onDownloadCert: _canDownloadCert(p)
               ? () => _onDownloadCert(p)
               : null,
+          downloadingWinnerCert:
+              _downloadingWinnerCertId == int.tryParse(p.id ?? ''),
+          onDownloadWinnerCert: p.winnerCertificateAvailable
+              ? () => _onDownloadWinnerCert(p)
+              : null,
           onDownloadDetails: p.id != null && p.id!.trim().isNotEmpty
               ? () => _onDownloadDetails(p)
               : null,
@@ -841,6 +864,8 @@ class _ParticipantTile extends StatelessWidget {
   final bool downloadingCert;
   final bool downloadingDetails;
   final VoidCallback? onDownloadCert;
+  final bool downloadingWinnerCert;
+  final VoidCallback? onDownloadWinnerCert;
   final VoidCallback? onDownloadDetails;
   final VoidCallback? onLogin;
   final VoidCallback? onEdit;
@@ -852,6 +877,8 @@ class _ParticipantTile extends StatelessWidget {
     required this.downloadingCert,
     required this.downloadingDetails,
     this.onDownloadCert,
+    this.downloadingWinnerCert = false,
+    this.onDownloadWinnerCert,
     this.onDownloadDetails,
     this.onLogin,
     this.onEdit,
@@ -961,62 +988,56 @@ class _ParticipantTile extends StatelessWidget {
 
     final actionWidgets = <Widget>[
       if (onDownloadDetails != null)
-        downloadingDetails
-            ? const Padding(
-                padding: EdgeInsets.all(8),
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            : _buildAction(
-                label: 'Download receipt',
-                icon: Icons.download_outlined,
-                color: Colors.blue.shade800,
-                onPressed: onDownloadDetails!,
-              ),
+        _buildAction(
+          label: 'Receipt',
+          tooltip: 'Download receipt',
+          icon: Icons.receipt_long_outlined,
+          color: Colors.blue.shade700,
+          busy: downloadingDetails,
+          onPressed: onDownloadDetails!,
+        ),
       if (showCertificateDownload && onDownloadCert != null)
-        downloadingCert
-            ? const Padding(
-                padding: EdgeInsets.all(8),
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            : _buildAction(
-                label: 'Certificate',
-                icon: Icons.download_outlined,
-                color: AppTheme.primaryColor,
-                onPressed: onDownloadCert!,
-              ),
+        _buildAction(
+          label: 'Certificate',
+          tooltip: 'Download participation certificate',
+          icon: Icons.workspace_premium_outlined,
+          color: AppTheme.primaryColor,
+          busy: downloadingCert,
+          onPressed: onDownloadCert!,
+        ),
+      if (onDownloadWinnerCert != null)
+        _buildAction(
+          label: 'Winner',
+          tooltip: 'Download winner certificate',
+          icon: Icons.emoji_events_outlined,
+          color: Colors.amber.shade800,
+          busy: downloadingWinnerCert,
+          onPressed: onDownloadWinnerCert!,
+        ),
       if (onEdit != null)
         _buildAction(
           label: 'Edit',
+          tooltip: 'Edit registration',
           icon: Icons.edit_outlined,
-          color: Colors.orange.shade800,
+          color: Colors.blueGrey.shade700,
           onPressed: onEdit!,
         ),
       if (onLogin != null)
         _buildAction(
           label: 'Login',
+          tooltip: 'Participant login',
           icon: Icons.login,
           color: AppTheme.primaryColor,
+          filled: true,
           onPressed: onLogin!,
         ),
     ];
 
-    final actions = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        for (var i = 0; i < actionWidgets.length; i++) ...[
-          if (i > 0) const SizedBox(height: 8),
-          actionWidgets[i],
-        ],
-      ],
+    Widget actionsWrap(WrapAlignment alignment) => Wrap(
+      alignment: alignment,
+      spacing: 6,
+      runSpacing: 6,
+      children: actionWidgets,
     );
 
     return Card(
@@ -1024,54 +1045,102 @@ class _ParticipantTile extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            avatar,
-            const SizedBox(width: 12),
-            identity,
-            if (hasFeedback && !isNarrow) ...[
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 3,
-                child: _PublicFeedbackPreview(
-                  participantName: participant.participantName,
-                  reviewText: feedbackText,
-                  imageUrl: feedbackImageUrl,
-                  compact: false,
-                ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                avatar,
+                const SizedBox(width: 12),
+                identity,
+                if (hasFeedback && !isNarrow) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 3,
+                    child: _PublicFeedbackPreview(
+                      participantName: participant.participantName,
+                      reviewText: feedbackText,
+                      imageUrl: feedbackImageUrl,
+                      compact: false,
+                    ),
+                  ),
+                ],
+                if (!isNarrow && actionWidgets.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  // Expanded (not Flexible) so the Wrap fills the slot and
+                  // WrapAlignment.end pins the pills to the right edge.
+                  Expanded(
+                    flex: 3,
+                    child: actionsWrap(WrapAlignment.end),
+                  ),
+                ],
+              ],
+            ),
+            // Narrow screens: actions go under the name, full card width.
+            if (isNarrow && actionWidgets.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(left: 52),
+                child: actionsWrap(WrapAlignment.start),
               ),
             ],
-            const SizedBox(width: 8),
-            actions,
           ],
         ),
       ),
     );
   }
 
+  /// Compact pill action. While [busy], shows a spinner in place of the icon
+  /// and ignores taps, so the card layout does not jump.
   Widget _buildAction({
     required String label,
+    required String tooltip,
     required IconData icon,
     required Color color,
     required VoidCallback onPressed,
+    bool busy = false,
+    bool filled = false,
   }) {
-    return TextButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 16, color: color),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          color: color,
-          fontWeight: FontWeight.w600,
+    final fg = filled ? Colors.white : color;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: filled ? color : color.withValues(alpha: 0.08),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: filled ? color : color.withValues(alpha: 0.35),
+          ),
         ),
-      ),
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        alignment: Alignment.centerRight,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: busy ? null : onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: busy
+                      ? CircularProgressIndicator(strokeWidth: 2, color: fg)
+                      : Icon(icon, size: 14, color: fg),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: fg,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -4116,6 +4116,60 @@ class _CategoryAsanasConfigWizardState
                 setState(() => _config.nonTopCompliments = list),
           ),
         ),
+        const SizedBox(height: 12),
+        _stepCard(
+          primary: primary,
+          title: 'CERTIFICATE DELIVERY',
+          icon: Icons.local_shipping_outlined,
+          child: _certificateByPostToggle(primary),
+        ),
+      ],
+    );
+  }
+
+  Widget _certificateByPostToggle(Color primary) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Send certificate by post',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1F2937),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Open category participants enter a postal address when they '
+                'register. Institutional participants are not asked — their '
+                'certificates go through the institution.',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.35,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Transform.scale(
+          scale: 0.82,
+          child: Switch(
+            value: _config.certificateByPost,
+            activeThumbColor: Colors.white,
+            activeTrackColor: primary,
+            onChanged: _readOnly
+                ? null
+                : (v) => setState(() => _config.certificateByPost = v),
+          ),
+        ),
       ],
     );
   }
@@ -5210,6 +5264,7 @@ class _CategoryAsanasConfigWizardState
     return _labeledField(
       label: label,
       child: DropdownButtonFormField<int>(
+        isExpanded: true,
         value: safeValue,
         decoration: _compactDecoration(),
         items: items

@@ -20,7 +20,16 @@ class AnalyzeLocationsCard extends StatefulWidget {
 class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
   final LocationRepository _repo = LocationRepository();
 
+  // Counts come from a lightweight endpoint; the full lists are fetched
+  // only when the user opens the dialog, then kept for later opens.
   bool _loading = true;
+  bool _countsLoaded = false;
+  int _stateCount = 0;
+  int _districtCount = 0;
+  int _cityCount = 0;
+
+  bool _listsLoading = false;
+  bool _listsFetched = false;
   bool _statesLoaded = false;
   bool _districtsLoaded = false;
   bool _citiesLoaded = false;
@@ -31,15 +40,27 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadCounts();
   }
 
-  Future<void> _load() async {
+  Future<void> _loadCounts() async {
     if (!mounted) return;
-    setState(() {
-      _loading = true;
-    });
+    setState(() => _loading = true);
 
+    final res = await _repo.getLocationCounts();
+    if (!mounted) return;
+    final counts = res.data;
+    setState(() {
+      _countsLoaded = res.success && counts != null;
+      _stateCount = counts?['states'] ?? 0;
+      _districtCount = counts?['districts'] ?? 0;
+      _cityCount = counts?['cities'] ?? 0;
+      _loading = false;
+    });
+  }
+
+  Future<void> _loadLists() async {
+    setState(() => _listsLoading = true);
     try {
       final stateFuture = _repo.getAllStates();
       final districtFuture = _repo.getAllDistricts();
@@ -80,27 +101,33 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
         _statesLoaded = stateRes.success;
         _districtsLoaded = districtRes.success;
         _citiesLoaded = cityRes.success;
-        _loading = false;
+        _listsFetched = _statesLoaded || _districtsLoaded || _citiesLoaded;
+        _listsLoading = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _states = const [];
-        _districts = const [];
-        _cities = const [];
-        _statesLoaded = false;
-        _districtsLoaded = false;
-        _citiesLoaded = false;
-        _loading = false;
+        _listsFetched = false;
+        _listsLoading = false;
       });
     }
   }
 
   Future<void> _openList(int initialIndex) async {
-    if (_loading) return;
-    if (!_statesLoaded && !_districtsLoaded && !_citiesLoaded) {
-      await _load();
+    if (_loading || _listsLoading) return;
+    if (!_countsLoaded) {
+      await _loadCounts();
       return;
+    }
+    if (!_listsFetched) {
+      await _loadLists();
+      if (!mounted) return;
+      if (!_listsFetched) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not load locations. Try again.')),
+        );
+        return;
+      }
     }
     if (!mounted) return;
     await showDialog<void>(
@@ -168,7 +195,18 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    Icon(Icons.chevron_right, color: Colors.grey[500], size: 22),
+                    if (_listsLoading)
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      Icon(
+                        Icons.chevron_right,
+                        color: Colors.grey[500],
+                        size: 22,
+                      ),
                   ],
                 ),
                 const Spacer(),
@@ -180,7 +218,7 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   )
-                else if (!_statesLoaded && !_districtsLoaded && !_citiesLoaded)
+                else if (!_countsLoaded)
                   Text(
                     'Could not load counts. Tap to retry.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -195,7 +233,7 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
                     children: [
                       _CountTap(
                         label: 'States',
-                        value: _statesLoaded ? _states.length : null,
+                        value: _stateCount,
                         color: color,
                         isMobile: isMobile,
                         onTap: () => _openList(0),
@@ -203,7 +241,7 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
                       _countDivider(),
                       _CountTap(
                         label: 'Districts',
-                        value: _districtsLoaded ? _districts.length : null,
+                        value: _districtCount,
                         color: color,
                         isMobile: isMobile,
                         onTap: () => _openList(1),
@@ -211,7 +249,7 @@ class _AnalyzeLocationsCardState extends State<AnalyzeLocationsCard> {
                       _countDivider(),
                       _CountTap(
                         label: 'Cities',
-                        value: _citiesLoaded ? _cities.length : null,
+                        value: _cityCount,
                         color: color,
                         isMobile: isMobile,
                         onTap: () => _openList(2),
@@ -629,6 +667,9 @@ class _LocationTabs extends StatelessWidget {
       ),
       child: TabBar(
         controller: controller,
+        // The app theme sets TabAlignment.start for scrollable tab bars;
+        // this bar is fixed-width, which only allows fill or center.
+        tabAlignment: TabAlignment.fill,
         dividerColor: Colors.transparent,
         indicatorSize: TabBarIndicatorSize.tab,
         indicator: BoxDecoration(color: color, borderRadius: radius),

@@ -56,6 +56,7 @@ class ParticipantVideoController extends GetxController {
   final RxBool isSavingCount = false.obs;
   final RxBool isUploading = false.obs;
   final RxBool isDownloadingCertificate = false.obs;
+  final RxBool isDownloadingWinnerCertificate = false.obs;
   final RxBool isOpeningFeedback = false.obs;
   final RxString errorMessage = ''.obs;
   final RxString successMessage = ''.obs;
@@ -176,11 +177,21 @@ class ParticipantVideoController extends GetxController {
     return current.optForECertificate;
   }
 
+  bool get canDownloadWinnerCertificate {
+    final current = session.value;
+    return current != null &&
+        current.winnerCertificateAvailable &&
+        current.competitionId != null &&
+        current.registrationId != null;
+  }
+
   String get certificatePendingMessage {
     final current = session.value;
     if (current == null || current.certificateAvailable) {
       return '';
     }
+    // Category does not offer the participation certificate at all.
+    if (!current.participationCertificateEnabled) return '';
     if (current.isCountType) {
       final date = current.certificateAvailableOn;
       if (date != null) {
@@ -832,6 +843,37 @@ class ParticipantVideoController extends GetxController {
       errorMessage.value = 'Failed to download e-certificate: $e';
     } finally {
       isDownloadingCertificate.value = false;
+    }
+  }
+
+  Future<void> downloadWinnerCertificate() async {
+    final current = session.value;
+    if (current == null || !canDownloadWinnerCertificate) return;
+    final competitionId = current.competitionId!;
+    final registrationId = current.registrationId!;
+
+    isDownloadingWinnerCertificate.value = true;
+    errorMessage.value = '';
+    successMessage.value = '';
+    try {
+      final resp = await ReportsRepository().getParticipantWinnerCertificatePdf(
+        competitionId,
+        participantRegistrationId: registrationId,
+      );
+      if (!resp.success || resp.data == null) {
+        errorMessage.value =
+            resp.message ?? 'Failed to download winner certificate.';
+        return;
+      }
+      await ReportsParticipantsTabLogic.downloadReportPdfBytes(
+        resp.data!,
+        'winner_certificate_${competitionId}_$registrationId.pdf',
+      );
+      successMessage.value = 'Winner certificate download started.';
+    } catch (e) {
+      errorMessage.value = 'Failed to download winner certificate: $e';
+    } finally {
+      isDownloadingWinnerCertificate.value = false;
     }
   }
 

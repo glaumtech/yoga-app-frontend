@@ -137,12 +137,14 @@ class ParticipantController extends GetxController {
   GlobalKey institutionFieldKey = GlobalKey();
   GlobalKey yogaTeacherNameFieldKey = GlobalKey();
   GlobalKey yogaTeacherCellFieldKey = GlobalKey();
+  GlobalKey postalAddressFieldKey = GlobalKey();
   GlobalKey termsFieldKey = GlobalKey();
 
   final nameFocusNode = FocusNode();
   final phoneFocusNode = FocusNode();
   final yogaTeacherNameFocusNode = FocusNode();
   final yogaTeacherCellFocusNode = FocusNode();
+  final postalAddressFocusNode = FocusNode();
 
   final Rx<DateTime?> dateOfBirth = Rx<DateTime?>(null);
   final RxString gender = ''.obs;
@@ -737,6 +739,47 @@ class ParticipantController extends GetxController {
 
   bool get isInstitutionalRegistrationCategory => !isOpenRegistrationCategory;
 
+  /// OPEN registrations give a postal address when the selected category's
+  /// config posts the certificate ("Send certificate by post" in Gifts step).
+  /// Institutional certificates go through the institution, so never asked.
+  bool get requiresPostalAddress {
+    if (!isOpenRegistrationCategory) return false;
+    if (selectedCategories.isEmpty) return false;
+    final configs = selectedCompetition()?.categoryConfigs;
+    if (configs == null || configs.isEmpty) return false;
+    final cfg = findCategoryConfig(
+      configs: configs,
+      categoryName: selectedCategories.first,
+      mode: selectedCategoryMode.value,
+    );
+    return cfg?.certificateByPost ?? false;
+  }
+
+  /// Bulk row needs a postal address: OPEN registration and the row's
+  /// category (and mode) posts the certificate.
+  bool bulkRowRequiresPostalAddress(BulkRegistrationRow row) {
+    if (!isOpenRegistrationCategory) return false;
+    final categoryName = row.category.value.trim();
+    if (categoryName.isEmpty) return false;
+    final configs = selectedCompetition()?.categoryConfigs;
+    if (configs == null || configs.isEmpty) return false;
+    final cfg = findCategoryConfig(
+      configs: configs,
+      categoryName: categoryName,
+      mode: row.categoryMode.value,
+    );
+    return cfg?.certificateByPost ?? false;
+  }
+
+  /// Show the bulk ADDRESS column when any category of the selected
+  /// competition posts certificates and registration is OPEN.
+  bool get bulkShowsPostalAddressColumn {
+    if (!isOpenRegistrationCategory) return false;
+    final configs = selectedCompetition()?.categoryConfigs;
+    if (configs == null) return false;
+    return configs.any((c) => c.certificateByPost);
+  }
+
   static final RegExp _namePattern = RegExp(r'^[A-Za-z\s.]+$');
   static final RegExp _repeatedDigitPhone = RegExp(r'^(\d)\1{9}$');
 
@@ -809,6 +852,13 @@ class ParticipantController extends GetxController {
         scrollToSection(
           yogaTeacherCellFieldKey,
           focusNode: yogaTeacherCellFocusNode,
+        );
+        return;
+      }
+      if (requiresPostalAddress && addressController.text.trim().isEmpty) {
+        scrollToSection(
+          postalAddressFieldKey,
+          focusNode: postalAddressFocusNode,
         );
         return;
       }
@@ -1160,6 +1210,7 @@ class ParticipantController extends GetxController {
         row.gender.value.isNotEmpty ||
         row.category.value.trim().isNotEmpty ||
         row.group.value.isNotEmpty ||
+        row.addressController.text.trim().isNotEmpty ||
         row.hasPhoto;
   }
 
@@ -1324,6 +1375,9 @@ class ParticipantController extends GetxController {
                 : '${dob.year.toString().padLeft(4, '0')}-'
                       '${dob.month.toString().padLeft(2, '0')}-'
                       '${dob.day.toString().padLeft(2, '0')}',
+          ),
+          addressController: TextEditingController(
+            text: participant.postalAddress,
           ),
           dateOfBirth: dob,
           gender: resolved.sex,
@@ -1673,6 +1727,13 @@ class ParticipantController extends GetxController {
         return false;
       }
 
+      final needsPostalAddress = bulkRowRequiresPostalAddress(row);
+      if (needsPostalAddress && row.addressController.text.trim().isEmpty) {
+        errorMessage.value =
+            'Please enter the postal address for ${row.nameController.text.trim()}';
+        return false;
+      }
+
       final stageName = row.stage.value.isNotEmpty
           ? row.stage.value
           : (selectedStage.value.isNotEmpty
@@ -1758,6 +1819,10 @@ class ParticipantController extends GetxController {
         }
         if (yogaCell.isNotEmpty) {
           registrationData['yogaTeacherCell'] = yogaCell;
+        }
+        if (needsPostalAddress) {
+          registrationData['postalAddress'] =
+              row.addressController.text.trim();
         }
       }
       prepared.add((
@@ -2295,7 +2360,7 @@ class ParticipantController extends GetxController {
           reg['institutionName'] as String? ??
           reg['schoolName'] as String? ??
           '',
-      address: reg['address'] as String? ?? '',
+      address: (reg['postalAddress'] ?? reg['address'])?.toString() ?? '',
       yogaMasterName:
           reg['yogaTeacherName'] as String? ??
           reg['yogaMasterName'] as String? ??
@@ -2845,6 +2910,7 @@ class ParticipantController extends GetxController {
     institutionFieldKey = GlobalKey();
     yogaTeacherNameFieldKey = GlobalKey();
     yogaTeacherCellFieldKey = GlobalKey();
+    postalAddressFieldKey = GlobalKey();
     termsFieldKey = GlobalKey();
     formResetTrigger.value = formResetTrigger.value + 1;
   }
@@ -3792,6 +3858,12 @@ class ParticipantController extends GetxController {
     }
     applySpotRegistrationRulesForSelectedEvent();
 
+    if (requiresPostalAddress && addressController.text.trim().isEmpty) {
+      errorMessage.value = 'Please enter the postal address for the certificate';
+      scrollToFirstMissingRegistrationField();
+      return false;
+    }
+
     final categoryName = selectedCategories.first;
     final categoryId = compController.getCategoryIdByName(categoryName);
     if (categoryId == null) {
@@ -3899,6 +3971,9 @@ class ParticipantController extends GetxController {
       }
       if (yogaCell.isNotEmpty) {
         registrationData['yogaTeacherCell'] = yogaCell;
+      }
+      if (requiresPostalAddress) {
+        registrationData['postalAddress'] = addressController.text.trim();
       }
     }
 

@@ -276,6 +276,42 @@ class LocationRepository {
     }
   }
 
+  /// Active state, district and city totals, without downloading the lists.
+  Future<ApiResponse<Map<String, int>>> getLocationCounts() async {
+    try {
+      final response = await _apiService.getResponse<dynamic>(
+        url: EndPoints.locationCounts,
+        apiType: APIType.aGet,
+        fromJson: (json) => json,
+      );
+
+      if (response.success && response.data is Map) {
+        final raw = response.data as Map;
+        final data = raw['data'] is Map ? raw['data'] as Map : raw;
+        int read(String key) => (data[key] as num?)?.toInt() ?? 0;
+        return ApiResponse(
+          success: true,
+          data: {
+            'states': read('states'),
+            'districts': read('districts'),
+            'cities': read('cities'),
+          },
+        );
+      }
+
+      return ApiResponse(
+        success: false,
+        message: response.message ?? 'Failed to fetch location counts',
+      );
+    } catch (e) {
+      print('Error in getLocationCounts: $e');
+      return ApiResponse(
+        success: false,
+        message: 'Error fetching location counts: ${e.toString()}',
+      );
+    }
+  }
+
   Future<ApiResponse<List<CityModel>>> getAllCities() async {
     try {
       final response = await _apiService.getResponse<dynamic>(

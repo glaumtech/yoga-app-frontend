@@ -4741,6 +4741,7 @@ class CompetitionController extends GetxController {
                     ),
                     const SizedBox(height: 16),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: selectedReason,
                       decoration: const InputDecoration(
                         labelText: 'Reason for deletion',

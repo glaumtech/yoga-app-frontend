@@ -204,6 +204,7 @@ class CompetitionsListScreen extends StatelessWidget {
                     Expanded(
                       child: Obx(
                         () => DropdownButtonFormField<String>(
+                          isExpanded: true,
                           value: controller.selectedFilter.value.isNotEmpty
                               ? controller.selectedFilter.value
                               : null,
@@ -283,6 +284,7 @@ class CompetitionsListScreen extends StatelessWidget {
                   () => SizedBox(
                     width: isTablet ? 280 : 320,
                     child: DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: controller.selectedFilter.value.isNotEmpty
                           ? controller.selectedFilter.value
                           : null,

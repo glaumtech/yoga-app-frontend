@@ -654,6 +654,10 @@ class _ParticipantRegistrationFormScreenState
                                               ),
                                             ],
                                           ),
+                                          _buildPostalAddressField(
+                                            participantController,
+                                            isMobile,
+                                          ),
                                         ],
                                       );
                                     }),
@@ -761,6 +765,10 @@ class _ParticipantRegistrationFormScreenState
                               participantController,
                               isMobile,
                               isTablet,
+                            ),
+                            _buildPostalAddressField(
+                              participantController,
+                              isMobile,
                             ),
                           ],
                         );
@@ -1316,8 +1324,8 @@ class _ParticipantRegistrationFormScreenState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FormLabelWithHint(
-          label: 'Participant Phone :',
-          hintText: '(Without +91)',
+          label: 'Participant Phone / WhatsApp No :',
+          hintText: '(10-digit mobile without +91 · WhatsApp number preferred)',
           bottomSpacing: 6,
         ),
         Obx(
@@ -2043,6 +2051,70 @@ class _ParticipantRegistrationFormScreenState
         }),
       ],
     );
+  }
+
+  /// OPEN category only, when the category posts certificates
+  /// (category setup → Gifts → "Send certificate by post").
+  Widget _buildPostalAddressField(
+    ParticipantController controller,
+    bool isMobile,
+  ) {
+    return Obx(() {
+      if (!controller.requiresPostalAddress) {
+        return const SizedBox.shrink();
+      }
+      final viewMode = controller.isViewMode.value;
+      return Column(
+        key: controller.postalAddressFieldKey,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(height: isMobile ? 20 : 24),
+          const FormLabelWithHint(
+            label: 'Postal Address for Certificate :',
+            hintText: '(Door no, street, area, city, PIN code)',
+            bottomSpacing: 5,
+          ),
+          TextFormField(
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            controller: controller.addressController,
+            focusNode: controller.postalAddressFocusNode,
+            readOnly: viewMode,
+            minLines: 3,
+            maxLines: 4,
+            maxLength: 500,
+            keyboardType: TextInputType.streetAddress,
+            textCapitalization: TextCapitalization.words,
+            onChanged: viewMode
+                ? null
+                : (_) => controller.validateRegistrationFormOnFieldChange(),
+            decoration: InputDecoration(
+              helperText:
+                  'Your certificate will be posted to this address.',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 12,
+              ),
+              filled: true,
+              fillColor: viewMode ? Colors.grey[200] : Colors.white,
+            ),
+            validator: viewMode
+                ? null
+                : (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Postal address is required';
+                    }
+                    if (value.trim().length < 10) {
+                      return 'Please enter the full address with PIN code';
+                    }
+                    return null;
+                  },
+          ),
+        ],
+      );
+    });
   }
 
   Widget _buildYogaTeacherNameField(
