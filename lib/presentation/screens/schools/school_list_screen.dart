@@ -459,7 +459,7 @@ class SchoolListScreen extends StatelessWidget {
                   });
                 },
                 decoration: InputDecoration(
-                  hintText: 'Search by name, address, district, or state...',
+                  hintText: 'Search by name, address, district, state, or pincode...',
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: Obx(() {
                     if (controller.searchQuery.value.isNotEmpty) {
