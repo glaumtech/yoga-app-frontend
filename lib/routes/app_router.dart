@@ -19,6 +19,7 @@ import '../presentation/screens/legal/static_legal_screen.dart';
 import '../presentation/screens/admin/admin_dashboard_screen.dart';
 
 import '../presentation/screens/schools/schools_screen.dart';
+import '../presentation/screens/queue_admin/queue_admin_screen.dart';
 import '../presentation/screens/reports/reports_screen.dart';
 import '../presentation/screens/reports/participant_registration_details_screen.dart';
 import '../presentation/screens/settings/settings_screen.dart';
@@ -261,6 +262,9 @@ class AppRouter {
           } else if (location == AppRoutes.reports ||
               location.startsWith('/admin/reports')) {
             requiredKeys = const ['MENU_REPORTS'];
+          } else if (location == AppRoutes.queueAdmin ||
+              location.startsWith('${AppRoutes.queueAdmin}/')) {
+            requiredKeys = const ['MENU_QUEUE_ADMIN'];
           } else if (location == AppRoutes.settings ||
               location.startsWith('/admin/settings')) {
             requiredKeys = const ['MENU_SETTINGS'];
@@ -516,6 +520,16 @@ class AppRouter {
                   state,
                   SettingsScreen(initialTab: state.uri.queryParameters['tab']),
                 ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.queueAdmin,
+                name: 'queue-admin',
+                pageBuilder: (context, state) =>
+                    _noTransitionPage(state, const QueueAdminScreen()),
               ),
             ],
           ),

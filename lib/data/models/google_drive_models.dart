@@ -151,6 +151,9 @@ class GoogleDriveStatus {
   final GoogleDriveAssignmentInfo? assignment;
   final String? legacyAccountEmail;
   final String? legacyFolderUrl;
+
+  /// Google rejected the earlier-setup sign-in: uploads stop until reconnected.
+  final bool legacyNeedsReconnect;
   final List<GoogleDriveConnectionInfo> connections;
 
   const GoogleDriveStatus({
@@ -166,6 +169,7 @@ class GoogleDriveStatus {
     this.assignment,
     this.legacyAccountEmail,
     this.legacyFolderUrl,
+    this.legacyNeedsReconnect = false,
     this.connections = const [],
   });
 
@@ -191,6 +195,7 @@ class GoogleDriveStatus {
           : null,
       legacyAccountEmail: legacy is Map ? _text(legacy['accountEmail']) : null,
       legacyFolderUrl: legacy is Map ? _text(legacy['folderUrl']) : null,
+      legacyNeedsReconnect: legacy is Map && legacy['needsReconnect'] == true,
       connections: list is List
           ? list
               .whereType<Map>()

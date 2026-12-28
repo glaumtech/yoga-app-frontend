@@ -105,6 +105,9 @@ class UserManagementModel {
         case 4:
           type = 'VOLUNTEERS';
           break;
+        default:
+          // Its id depends on the database, so go by name.
+          if (userTypeName == 'QUEUE_ADMIN') type = 'QUEUE ADMIN';
       }
     } else {
       // Fallback to old format

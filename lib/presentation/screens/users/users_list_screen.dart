@@ -912,6 +912,9 @@ class UsersListScreen extends StatelessWidget {
       case 'VOLUNTEERS':
         chipColor = Colors.green;
         break;
+      case 'QUEUE ADMIN':
+        chipColor = Colors.lightBlue;
+        break;
       default:
         chipColor = Colors.grey;
     }
@@ -981,9 +984,12 @@ class UsersListScreen extends StatelessWidget {
     return dateTime;
   }
 
-  bool _isJuryUser(UserManagementModel user) {
-    final type = (user.userTypeName ?? user.type).toUpperCase();
-    return type == 'JURY' || type.contains('JURY');
+  /// Juries and Queue Admins can log in by scanning a QR code.
+  bool _hasLoginQr(UserManagementModel user) {
+    final type = (user.userTypeName ?? user.type)
+        .toUpperCase()
+        .replaceAll(' ', '_');
+    return type.contains('JURY') || type == 'QUEUE_ADMIN';
   }
 
   void _showJuryLoginQrDialog(BuildContext context, UserManagementModel user) {
@@ -1004,11 +1010,11 @@ class UsersListScreen extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (_isJuryUser(user)) ...[
+          if (_hasLoginQr(user)) ...[
             IconButton(
               icon: Icon(Icons.qr_code, size: 18, color: AppTheme.primaryColor),
               onPressed: () => _showJuryLoginQrDialog(context, user),
-              tooltip: 'Jury login QR',
+              tooltip: 'Login QR',
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
             ),

@@ -56,6 +56,7 @@ class SettingsController extends GetxController {
     'JURY',
     'SPOT_REG_ADMIN',
     'VOLUNTEER',
+    'QUEUE_ADMIN',
   };
 
   static const Map<String, String> roleDefaultThemeColors = {
@@ -66,6 +67,7 @@ class SettingsController extends GetxController {
     'JURY': '#7B1FA2',
     'SPOT_REG_ADMIN': '#EF6C00',
     'VOLUNTEER': '#00897B',
+    'QUEUE_ADMIN': '#0277BD',
   };
 
   static const List<String> themePresetColors = [

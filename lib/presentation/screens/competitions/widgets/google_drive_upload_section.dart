@@ -152,11 +152,12 @@ class GoogleDriveUploadSection extends StatelessWidget {
           ];
         }
       } else if (legacy) {
+        final needsReconnect = status.legacyNeedsReconnect;
         content = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              _chip('Connected', _green),
+              _chip(needsReconnect ? 'Reconnect needed' : 'Connected', needsReconnect ? _red : _green),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(status.legacyAccountEmail ?? 'Google account',
@@ -166,8 +167,12 @@ class GoogleDriveUploadSection extends StatelessWidget {
             const SizedBox(height: 10),
             _detail(Icons.folder_rounded, const Color(0xFFF59E0B), 'Competition folder',
                 link: status.legacyFolderUrl == null ? null : ('Open Google Drive', controller.openGoogleDriveFolder)),
-            _detail(Icons.info_outline_rounded, AppColors.textMuted,
-                'Connected with the earlier setup. Reconnect to switch to one-click Google Drive.'),
+            if (needsReconnect)
+              _detail(Icons.error_outline_rounded, _red,
+                  'Google no longer accepts this connection, so participants cannot upload files. Reconnect to turn uploads back on.')
+            else
+              _detail(Icons.info_outline_rounded, AppColors.textMuted,
+                  'Connected with the earlier setup. Reconnect to switch to one-click Google Drive.'),
           ],
         );
         if (!readOnly) {

@@ -19,17 +19,41 @@ import '../../widgets/primary_button.dart';
 import '../../widgets/saved_video_preview_dialog.dart';
 import '../home/home_landing_sections.dart';
 
-/// Dark gaming palette for the Online Participant arena (brand green + gold).
-class _ArenaTheme {
-  static const Color panel = Color(0xFF121A2B);
-  static const Color panelEdge = Color(0xFF1E2A44);
-  static const Color gold = Color(0xFFEAB308);
-  static const Color silver = Color(0xFFCBD5E1);
-  static const Color bronze = Color(0xFFD97706);
-  static const Color text = Color(0xFFF8FAFC);
-  static const Color muted = Color(0xFF94A3B8);
-  static const Color youHighlight = Color(0xFF14532D);
+part 'participant_video_logged_in_view.dart';
+
+/// Daylight palette for the participant pages. Greens follow the app's theme
+/// colour, darkened so text and buttons stay readable. Marigold is reserved for
+/// prizes and certificates.
+class _Palette {
+  static const Color ground = Color(0xFFEDF2ED);
+  static const Color surface = Colors.white;
+  static const Color line = Color(0xFFD3DDD4);
+  static const Color text = Color(0xFF1A2B20);
+  static const Color muted = Color(0xFF56665B);
+  static const Color marigold = Color(0xFFF2A81D);
+  static const Color marigoldSoft = Color(0xFFFFF3D9);
+  static const Color marigoldText = Color(0xFF6B4700);
+
+  static Color get leaf =>
+      Color.lerp(AppTheme.primaryColor, const Color(0xFF0B2414), 0.42)!;
+  static Color get leafDeep =>
+      Color.lerp(AppTheme.primaryColor, const Color(0xFF0B2414), 0.72)!;
+  static Color get leafSoft =>
+      Color.alphaBlend(AppTheme.primaryColor.withValues(alpha: 0.14), surface);
 }
+
+const TextStyle _sectionTitle = TextStyle(
+  fontSize: 18,
+  fontWeight: FontWeight.w600,
+  height: 1.3,
+  color: _Palette.text,
+);
+
+const TextStyle _supportingText = TextStyle(
+  fontSize: 14,
+  height: 1.5,
+  color: _Palette.muted,
+);
 
 class ParticipantVideoUploadScreen extends StatefulWidget {
   final String? registrationNo;
@@ -146,7 +170,7 @@ class _ParticipantVideoUploadScreenState
     final padH = HomeLayout.sectionHorizontalPadding(width);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8F6),
+      backgroundColor: _Palette.ground,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(72),
         child: Obx(() {
@@ -174,25 +198,23 @@ class _ParticipantVideoUploadScreenState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               DecoratedBox(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0xFF0B1220),
-                      Color(0xFF111827),
-                      Color(0xFF0F172A),
-                    ],
-                  ),
-                ),
+                decoration: const BoxDecoration(color: _Palette.ground),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1280),
+                    constraints: const BoxConstraints(maxWidth: 1120),
                     child: Padding(
-                      padding: EdgeInsets.fromLTRB(padH, 24, padH, 32),
-                      child: _ArenaLayout(
-                        controller: controller,
-                        isMobile: isMobile,
+                      padding: EdgeInsets.fromLTRB(
+                        isMobile ? 16 : padH,
+                        isMobile ? 24 : 40,
+                        isMobile ? 16 : padH,
+                        isMobile ? 32 : 56,
+                      ),
+                      child: Theme(
+                        data: _participantTheme(context),
+                        child: _ParticipantLayout(
+                          controller: controller,
+                          isMobile: isMobile,
+                        ),
                       ),
                     ),
                   ),
@@ -207,131 +229,6 @@ class _ParticipantVideoUploadScreenState
   }
 }
 
-class _ArenaLayout extends StatelessWidget {
-  final ParticipantVideoController controller;
-  final bool isMobile;
-
-  const _ArenaLayout({
-    required this.controller,
-    required this.isMobile,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final loggedIn = controller.isLoggedIn;
-      final center = loggedIn
-          ? _UploadPanel(controller: controller, isMobile: isMobile)
-          : _LoginPanel(controller: controller);
-
-      final weekBoardData = controller.toppers.value?.week;
-      final todayBoardData = controller.toppers.value?.today;
-      final totalBoardData = controller.toppers.value?.total;
-      final weekHasEntries = (weekBoardData?.top10 ?? const []).isNotEmpty;
-      final todayHasEntries = (todayBoardData?.top10 ?? const []).isNotEmpty;
-      final totalHasEntries = (totalBoardData?.top10 ?? const []).isNotEmpty;
-      final hasCompetition =
-          (controller.session.value?.competitionId ??
-              controller.loginPreview.value?.competitionId) !=
-          null;
-      // Login: total leaderboard only. After login: all boards when relevant.
-      final showTotal =
-          loggedIn ||
-          totalHasEntries ||
-          (hasCompetition && controller.isLoadingToppers.value) ||
-          (hasCompetition && totalBoardData?.me != null);
-      final showWeek = loggedIn && (weekHasEntries || loggedIn);
-      final showToday = loggedIn && (todayHasEntries || loggedIn);
-
-      Widget toppersBoard({
-        required String title,
-        required String subtitle,
-        required ParticipantVideoToppersBoard? board,
-      }) {
-        return _ToppersBoard(
-          title: title,
-          subtitle: subtitle,
-          board: board,
-          isLoading: controller.isLoadingToppers.value,
-          error: controller.toppersError.value,
-          hasCompetition: hasCompetition,
-          currentRegistrationNo:
-              (controller.session.value?.registrationNo ??
-                      controller.loginPreview.value?.registrationNo ??
-                      controller.registrationNoController.text)
-                  .trim(),
-        );
-      }
-
-      final totalBoard = toppersBoard(
-        title: 'Total Toppers',
-        subtitle: 'Top 3 overall count',
-        board: totalBoardData,
-      );
-      final weekBoard = toppersBoard(
-        title: 'Weekly Toppers',
-        subtitle: 'Mon–Sun count total',
-        board: weekBoardData,
-      );
-      final todayBoard = toppersBoard(
-        title: 'Today Toppers',
-        subtitle: 'Highest count today',
-        board: todayBoardData,
-      );
-
-      if (isMobile) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showTotal) ...[
-              totalBoard,
-              const SizedBox(height: 16),
-            ],
-            if (showToday) ...[
-              todayBoard,
-              const SizedBox(height: 16),
-            ],
-            center,
-            if (showWeek) ...[
-              const SizedBox(height: 16),
-              weekBoard,
-            ],
-          ],
-        );
-      }
-
-      if (!showWeek && !showToday && !showTotal) {
-        return Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: center,
-          ),
-        );
-      }
-
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (showTotal) ...[
-            Expanded(flex: 5, child: totalBoard),
-            const SizedBox(width: 16),
-          ],
-          Expanded(flex: 6, child: center),
-          if (showToday) ...[
-            const SizedBox(width: 16),
-            Expanded(flex: 5, child: todayBoard),
-          ],
-          if (showWeek) ...[
-            const SizedBox(width: 16),
-            Expanded(flex: 5, child: weekBoard),
-          ],
-        ],
-      );
-    });
-  }
-}
-
 class _LoginPanel extends StatelessWidget {
   final ParticipantVideoController controller;
 
@@ -339,7 +236,7 @@ class _LoginPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _GamingCard(
+    return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -364,8 +261,8 @@ class _LoginPanel extends StatelessWidget {
                       'Online Participant login',
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: AppTheme.primaryColor,
+                            fontWeight: FontWeight.w600,
+                            color: _Palette.leaf,
                             letterSpacing: 0.2,
                           ),
                     );
@@ -383,17 +280,17 @@ class _LoginPanel extends StatelessWidget {
                                   height: 18,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: AppTheme.primaryColor,
+                                    color: _Palette.leaf,
                                   ),
                                 )
                               else ...[
                                 if (name.isNotEmpty)
-                                  _GamingChip(
+                                  _InfoChip(
                                     icon: Icons.person_outline,
                                     label: name,
                                   ),
                                 if (participantNo.isNotEmpty)
-                                  _GamingChip(
+                                  _InfoChip(
                                     icon: Icons.badge_outlined,
                                     label: participantNo,
                                   ),
@@ -432,7 +329,7 @@ class _LoginPanel extends StatelessWidget {
                   Text(
                     previewError,
                     style: const TextStyle(
-                      color: Color(0xFFFCA5A5),
+                      color: Color(0xFFB3261E),
                       height: 1.35,
                     ),
                   ),
@@ -445,7 +342,7 @@ class _LoginPanel extends StatelessWidget {
                       : 'Sign in with your Participant number and date of birth. '
                             'Only participants registered in an Online category can continue.',
                   style: const TextStyle(
-                    color: _ArenaTheme.muted,
+                    color: _Palette.muted,
                     height: 1.4,
                   ),
                 ),
@@ -460,12 +357,12 @@ class _LoginPanel extends StatelessWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const _GamingFormLabel(label: 'Participant number'),
+                const _FormLabel(label: 'Participant number'),
                 TextFormField(
                   controller: controller.registrationNoController,
-                  style: const TextStyle(color: _ArenaTheme.text),
+                  style: const TextStyle(color: _Palette.text),
                   textInputAction: TextInputAction.next,
-                  decoration: _gamingInputDecoration('e.g. CGA001'),
+                  decoration: _inputDecoration('e.g. CGA001'),
                   onChanged: (_) {
                     controller.loginPreview.value = null;
                     controller.loginPreviewError.value = '';
@@ -480,7 +377,7 @@ class _LoginPanel extends StatelessWidget {
               ],
             );
           }),
-          const _GamingFormLabel(label: 'Date of birth'),
+          const _FormLabel(label: 'Date of birth'),
           Obx(() {
             final dob = controller.dateOfBirth.value;
             return InkWell(
@@ -496,15 +393,15 @@ class _LoginPanel extends StatelessWidget {
                 }
               },
               child: InputDecorator(
-                decoration: _gamingInputDecoration('Select date of birth'),
+                decoration: _inputDecoration('Select date of birth'),
                 child: Text(
                   dob == null
                       ? 'Select date of birth'
                       : DateFormat('dd MMM yyyy').format(dob),
                   style: TextStyle(
                     color: dob == null
-                        ? _ArenaTheme.muted
-                        : _ArenaTheme.text,
+                        ? _Palette.muted
+                        : _Palette.text,
                   ),
                 ),
               ),
@@ -533,341 +430,6 @@ class _LoginPanel extends StatelessWidget {
   }
 }
 
-class _UploadPanel extends StatelessWidget {
-  final ParticipantVideoController controller;
-  final bool isMobile;
-
-  const _UploadPanel({required this.controller, required this.isMobile});
-
-  Future<void> _switchParticipant(BuildContext context) async {
-    await controller.switchParticipant();
-    if (!context.mounted) return;
-    context.go(AppRoutes.participantVideoUpload);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final session = controller.session.value;
-      if (session == null) return const SizedBox.shrink();
-      final started = controller.hasStarted;
-      final mode = controller.activeMode;
-
-      final actionStyle = TextButton.styleFrom(
-        foregroundColor: AppTheme.primaryColor,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      );
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _GamingCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final stackHeader =
-                        isMobile || constraints.maxWidth < 420;
-                    final title = Text(
-                      started ? 'Daily log' : 'Start your daily log',
-                      maxLines: stackHeader ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.primaryColor,
-                      ),
-                    );
-                    final actions = Wrap(
-                      spacing: 4,
-                      runSpacing: 0,
-                      alignment: stackHeader
-                          ? WrapAlignment.end
-                          : WrapAlignment.start,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TextButton(
-                          onPressed: () => _switchParticipant(context),
-                          style: actionStyle,
-                          child: const Text('Switch participant'),
-                        ),
-                        TextButton.icon(
-                          onPressed: controller.isOpeningFeedback.value
-                              ? null
-                              : controller.openFeedbackDialog,
-                          style: actionStyle,
-                          icon: controller.isOpeningFeedback.value
-                              ? SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: AppTheme.primaryColor,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.rate_review_outlined,
-                                  size: 18,
-                                ),
-                          label: const Text('Feedback'),
-                        ),
-                      ],
-                    );
-                    if (stackHeader) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          title,
-                          const SizedBox(height: 4),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: actions,
-                          ),
-                        ],
-                      );
-                    }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(child: title),
-                        Flexible(child: actions),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if ((session.participantName ?? '').trim().isNotEmpty)
-                      _GamingChip(
-                        icon: Icons.person_outline,
-                        label: session.participantName!,
-                      ),
-                    if ((session.registrationNo ?? '').trim().isNotEmpty)
-                      _GamingChip(
-                        icon: Icons.badge_outlined,
-                        label: session.registrationNo!,
-                      ),
-                    if ((session.categoryName ?? '').trim().isNotEmpty)
-                      _GamingChip(
-                        icon: Icons.category_outlined,
-                        label: session.categoryName!,
-                      ),
-                  ],
-                ),
-                if ((session.competitionName ?? '').trim().isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    session.competitionName!,
-                    style: const TextStyle(
-                      color: _ArenaTheme.muted,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-                if (controller.canDownloadWinnerCertificate) ...[
-                  const SizedBox(height: 16),
-                  PrimaryButton(
-                    text: 'Download winner certificate',
-                    icon: Icons.emoji_events_outlined,
-                    isLoading: controller.isDownloadingWinnerCertificate.value,
-                    onPressed: controller.isDownloadingWinnerCertificate.value
-                        ? null
-                        : controller.downloadWinnerCertificate,
-                  ),
-                ],
-                if (controller.canDownloadCertificate ||
-                    controller.certificatePendingMessage.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  if (controller.canDownloadCertificate)
-                    PrimaryButton(
-                      text: 'Download e-certificate',
-                      icon: Icons.workspace_premium_outlined,
-                      isLoading: controller.isDownloadingCertificate.value,
-                      onPressed: controller.isDownloadingCertificate.value
-                          ? null
-                          : controller.downloadECertificate,
-                    )
-                  else
-                    Text(
-                      controller.certificatePendingMessage,
-                      style: const TextStyle(
-                        color: _ArenaTheme.muted,
-                        height: 1.4,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (controller.successMessage.value.isNotEmpty)
-            _Banner(
-              color: const Color(0xFF14532D),
-              border: AppTheme.primaryColor.withValues(alpha: 0.55),
-              icon: Icons.check_circle_outline,
-              iconColor: AppTheme.primaryColor,
-              text: controller.successMessage.value,
-              textColor: _ArenaTheme.text,
-            ),
-          if (controller.errorMessage.value.isNotEmpty) ...[
-            if (controller.successMessage.value.isNotEmpty)
-              const SizedBox(height: 10),
-            _Banner(
-              color: const Color(0xFF450A0A),
-              border: const Color(0xFFF87171),
-              icon: Icons.error_outline,
-              iconColor: const Color(0xFFFCA5A5),
-              text: controller.errorMessage.value,
-              textColor: const Color(0xFFFECACA),
-            ),
-          ],
-          const SizedBox(height: 16),
-          if (!started)
-            _GamingCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Tap Start to open your calendar.',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                      color: _ArenaTheme.text,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'The calendar begins on the day you tap Start.',
-                    style: TextStyle(color: _ArenaTheme.muted, height: 1.4),
-                  ),
-                  const SizedBox(height: 20),
-                  PrimaryButton(
-                    text: 'Start',
-                    icon: Icons.play_arrow_rounded,
-                    isLoading: controller.isStarting.value,
-                    onPressed: controller.isStarting.value
-                        ? null
-                        : () async {
-                            final ok = await controller.startDailyLog();
-                            if (!ok || !context.mounted) return;
-                            final today = controller.today;
-                            if (controller.isSelectableDate(today) &&
-                                !controller.isDurationExpiredDate(today)) {
-                              await _openDateLogDialog(
-                                context,
-                                controller: controller,
-                                date: today,
-                                isMobile: isMobile,
-                              );
-                            }
-                          },
-                  ),
-                ],
-              ),
-            )
-          else ...[
-            _GamingCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Calendar starts ${DateFormat('dd MMM yyyy').format(controller.startedOn!)}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: _ArenaTheme.text,
-                    ),
-                  ),
-                  if (mode == ParticipantVideoController.modeVideo) ...[
-                    const SizedBox(height: 12),
-                    _VideoUploadRuleBanner(controller: controller),
-                  ],
-                  if (mode == ParticipantVideoController.modeCount) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _CountHighlightChip(
-                          label: 'Day count',
-                          value: controller.dayCountHighlight.value
-                                  ?.toString() ??
-                              '—',
-                        ),
-                        _CountHighlightChip(
-                          label: 'Days entered',
-                          value: controller.configuredDurationDays != null
-                              ? '${controller.enteredCountDayHighlight.value}/${controller.configuredDurationDays}'
-                              : '${controller.enteredCountDayHighlight.value}',
-                        ),
-                        _CountHighlightChip(
-                          label: 'Total count',
-                          value: '${controller.totalCountHighlight.value}',
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  _DailyCalendar(controller: controller, isMobile: isMobile),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Highlighted dates are saved. Count dates show the number; video or URL dates show an icon.',
-                    style: TextStyle(
-                      color: _ArenaTheme.muted,
-                      fontSize: 12,
-                      height: 1.35,
-                    ),
-                  ),
-                  if (controller.canDownloadWinnerCertificate) ...[
-                    const SizedBox(height: 16),
-                    PrimaryButton(
-                      text: 'Download winner certificate',
-                      icon: Icons.emoji_events_outlined,
-                      isLoading:
-                          controller.isDownloadingWinnerCertificate.value,
-                      onPressed:
-                          controller.isDownloadingWinnerCertificate.value
-                              ? null
-                              : controller.downloadWinnerCertificate,
-                    ),
-                  ],
-                  if (controller.canDownloadCertificate) ...[
-                    const SizedBox(height: 16),
-                    PrimaryButton(
-                      text: 'Download e-certificate',
-                      icon: Icons.workspace_premium_outlined,
-                      isLoading: controller.isDownloadingCertificate.value,
-                      onPressed: controller.isDownloadingCertificate.value
-                          ? null
-                          : controller.downloadECertificate,
-                    ),
-                  ] else if (controller
-                      .certificatePendingMessage
-                      .isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      controller.certificatePendingMessage,
-                      style: const TextStyle(
-                        color: _ArenaTheme.muted,
-                        height: 1.4,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ],
-      );
-    });
-  }
-}
-
 class _CountOrVideoChoice extends StatelessWidget {
   final ParticipantVideoController controller;
 
@@ -884,15 +446,15 @@ class _CountOrVideoChoice extends StatelessWidget {
               ? 'Choose Count or Video'
               : 'Choose for the start date (${DateFormat('dd MMM yyyy').format(date)})',
           style: const TextStyle(
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w600,
             fontSize: 16,
-            color: _ArenaTheme.text,
+            color: _Palette.text,
           ),
         ),
         const SizedBox(height: 6),
         const Text(
           'This choice will be used for all later dates.',
-          style: TextStyle(color: _ArenaTheme.muted, height: 1.4),
+          style: TextStyle(color: _Palette.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
         Row(
@@ -933,7 +495,7 @@ class _ChoiceButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppTheme.primaryColor.withValues(alpha: 0.12),
+      color: _Palette.leaf.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
@@ -942,19 +504,19 @@ class _ChoiceButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: AppTheme.primaryColor.withValues(alpha: 0.4),
+              color: _Palette.leaf.withValues(alpha: 0.4),
             ),
           ),
           padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 12),
           child: Column(
             children: [
-              Icon(icon, color: AppTheme.primaryColor, size: 28),
+              Icon(icon, color: _Palette.leaf, size: 28),
               const SizedBox(height: 8),
               Text(
                 label,
                 style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.primaryColor,
+                  fontWeight: FontWeight.w600,
+                  color: _Palette.leaf,
                 ),
               ),
             ],
@@ -979,23 +541,23 @@ class _CountForm extends StatelessWidget {
         Text(
           'Count for ${DateFormat('dd MMM yyyy').format(selectedDate)}',
           style: const TextStyle(
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w600,
             fontSize: 16,
-            color: _ArenaTheme.text,
+            color: _Palette.text,
           ),
         ),
         const SizedBox(height: 6),
         const Text(
           'Enter the count for this date.',
-          style: TextStyle(color: _ArenaTheme.muted, height: 1.4),
+          style: TextStyle(color: _Palette.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
-        const _GamingFormLabel(label: 'Count'),
+        const _FormLabel(label: 'Count'),
         TextFormField(
           controller: controller.countController,
-          style: const TextStyle(color: _ArenaTheme.text),
+          style: const TextStyle(color: _Palette.text),
           keyboardType: TextInputType.number,
-          decoration: _gamingInputDecoration('e.g. 12'),
+          decoration: _inputDecoration('e.g. 12'),
         ),
         const SizedBox(height: 14),
         Obx(
@@ -1016,270 +578,6 @@ class _CountForm extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _DailyCalendar extends StatelessWidget {
-  final ParticipantVideoController controller;
-  final bool isMobile;
-
-  const _DailyCalendar({required this.controller, required this.isMobile});
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final month = controller.visibleCalendarMonth;
-      final selected = controller.selectedDate.value;
-      final canPrev = controller.canGoToPreviousMonth;
-      final canNext = controller.canGoToNextMonth;
-      final firstWeekday = DateTime(month.year, month.month, 1).weekday % 7;
-      final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
-      final rowCount = ((firstWeekday + daysInMonth + 6) ~/ 7);
-      const labels = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
-      return Column(
-        children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Previous month',
-                onPressed: canPrev ? () => controller.changeMonth(-1) : null,
-                color: _ArenaTheme.text,
-                disabledColor: _ArenaTheme.muted.withValues(alpha: 0.4),
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Expanded(
-                child: Text(
-                  DateFormat('MMMM yyyy').format(month),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                    color: _ArenaTheme.text,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Next month',
-                onPressed: canNext ? () => controller.changeMonth(1) : null,
-                color: _ArenaTheme.text,
-                disabledColor: _ArenaTheme.muted.withValues(alpha: 0.4),
-                icon: const Icon(Icons.chevron_right),
-              ),
-            ],
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () {
-                controller.goToToday();
-                final today = controller.selectedDate.value ?? controller.today;
-                if (controller.isSelectableDate(today) &&
-                    !controller.isDurationExpiredDate(today)) {
-                  _openDateLogDialog(
-                    context,
-                    controller: controller,
-                    date: today,
-                    isMobile: isMobile,
-                  );
-                }
-              },
-              icon: Icon(
-                Icons.today_outlined,
-                size: 18,
-                color: AppTheme.primaryColor,
-              ),
-              label: Text(
-                'Today',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.primaryColor,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              for (final label in labels)
-                Expanded(
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: _ArenaTheme.muted,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          for (var row = 0; row < rowCount; row++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  for (var col = 0; col < 7; col++)
-                    Expanded(
-                      child: _CalendarDayCell(
-                        controller: controller,
-                        date: _cellDate(
-                          year: month.year,
-                          month: month.month,
-                          firstWeekday: firstWeekday,
-                          daysInMonth: daysInMonth,
-                          row: row,
-                          col: col,
-                        ),
-                        selected: selected,
-                        isMobile: isMobile,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      );
-    });
-  }
-
-  DateTime? _cellDate({
-    required int year,
-    required int month,
-    required int firstWeekday,
-    required int daysInMonth,
-    required int row,
-    required int col,
-  }) {
-    final day = row * 7 + col - firstWeekday + 1;
-    if (day < 1 || day > daysInMonth) return null;
-    return DateTime(year, month, day);
-  }
-}
-
-class _CalendarDayCell extends StatelessWidget {
-  final ParticipantVideoController controller;
-  final DateTime? date;
-  final DateTime? selected;
-  final bool isMobile;
-
-  const _CalendarDayCell({
-    required this.controller,
-    required this.date,
-    required this.selected,
-    required this.isMobile,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final day = date;
-    if (day == null) {
-      return const SizedBox(height: 52);
-    }
-    final selectable = controller.isSelectableDate(day);
-    final expired = controller.isDurationExpiredDate(day);
-    final entry = controller.session.value?.entryFor(day);
-    final submitted = entry?.hasSubmission == true;
-    final isSelected =
-        selected != null &&
-        selected!.year == day.year &&
-        selected!.month == day.month &&
-        selected!.day == day.day;
-    final isToday =
-        controller.today.year == day.year &&
-        controller.today.month == day.month &&
-        controller.today.day == day.day;
-
-    Color? background;
-    Color border = Colors.transparent;
-    Color textColor = selectable
-        ? _ArenaTheme.text
-        : _ArenaTheme.muted.withValues(alpha: 0.45);
-    if (submitted && !expired) {
-      background = AppTheme.primaryColor.withValues(alpha: 0.22);
-      textColor = AppTheme.primaryColor;
-    }
-    if (isSelected) {
-      border = AppTheme.primaryColor;
-      background ??= AppTheme.primaryColor.withValues(alpha: 0.14);
-    } else if (isToday && selectable) {
-      border = AppTheme.primaryColor.withValues(alpha: 0.7);
-      background ??= AppTheme.primaryColor.withValues(alpha: 0.12);
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Material(
-        color: background ?? const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          onTap: selectable
-              ? () {
-                  if (expired) {
-                    AppDialog.show(
-                      context,
-                      title: 'Continue your challenge',
-                      message:
-                          'You\'ve completed the days set for this challenge.\n\n'
-                          'Renew to keep going and log your count for more days.',
-                      confirmText: 'Got it',
-                    );
-                    return;
-                  }
-                  _openDateLogDialog(
-                    context,
-                    controller: controller,
-                    date: day,
-                    isMobile: isMobile,
-                  );
-                }
-              : null,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            height: 52,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: border,
-                width: isSelected || (isToday && selectable) ? 2 : 1,
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '${day.day}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: textColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                if (entry?.isCount == true)
-                  Text(
-                    '${entry!.countValue ?? 0}',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.primaryColor,
-                    ),
-                  )
-                else if (entry?.hasUrl == true || entry?.hasFile == true)
-                  Icon(
-                    entry?.hasUrl == true ? Icons.link : Icons.videocam,
-                    size: 12,
-                    color: AppTheme.primaryColor,
-                  )
-                else
-                  const SizedBox(height: 12),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1314,11 +612,11 @@ class _DateLogDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: _ArenaTheme.panel,
+      backgroundColor: _Palette.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
-          color: AppTheme.primaryColor.withValues(alpha: 0.4),
+          color: _Palette.leaf.withValues(alpha: 0.4),
         ),
       ),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -1346,16 +644,16 @@ class _DateLogDialog extends StatelessWidget {
                             ? 'Daily log'
                             : DateFormat('dd MMM yyyy').format(selectedDate),
                         style: const TextStyle(
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w600,
                           fontSize: 18,
-                          color: _ArenaTheme.text,
+                          color: _Palette.text,
                         ),
                       ),
                     ),
                     IconButton(
                       tooltip: 'Close',
                       onPressed: () => Navigator.of(context).pop(),
-                      color: _ArenaTheme.muted,
+                      color: _Palette.muted,
                       icon: const Icon(Icons.close),
                     ),
                   ],
@@ -1369,23 +667,23 @@ class _DateLogDialog extends StatelessWidget {
                     children: [
                       if (success.isNotEmpty) ...[
                         _Banner(
-                          color: const Color(0xFF14532D),
-                          border: AppTheme.primaryColor.withValues(alpha: 0.55),
+                          color: const Color(0xFFE4F2E6),
+                          border: _Palette.leaf.withValues(alpha: 0.55),
                           icon: Icons.check_circle_outline,
-                          iconColor: AppTheme.primaryColor,
+                          iconColor: _Palette.leaf,
                           text: success,
-                          textColor: _ArenaTheme.text,
+                          textColor: _Palette.text,
                         ),
                         const SizedBox(height: 12),
                       ],
                       if (error.isNotEmpty) ...[
                         _Banner(
-                          color: const Color(0xFF450A0A),
-                          border: const Color(0xFFF87171),
+                          color: const Color(0xFFFDEDEB),
+                          border: const Color(0xFFF0B8B2),
                           icon: Icons.error_outline,
-                          iconColor: const Color(0xFFFCA5A5),
+                          iconColor: const Color(0xFFB3261E),
                           text: error,
-                          textColor: const Color(0xFFFECACA),
+                          textColor: const Color(0xFF7A1B15),
                         ),
                         const SizedBox(height: 12),
                       ],
@@ -1395,7 +693,7 @@ class _DateLogDialog extends StatelessWidget {
                           child: TextButton(
                             onPressed: controller.resetChosenMode,
                             style: TextButton.styleFrom(
-                              foregroundColor: AppTheme.primaryColor,
+                              foregroundColor: _Palette.leaf,
                             ),
                             child: const Text('Change Count / Video'),
                           ),
@@ -1405,19 +703,19 @@ class _DateLogDialog extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: _Banner(
-                            color: const Color(0xFF0F172A),
-                            border: AppTheme.primaryColor.withValues(alpha: 0.45),
+                            color: const Color(0xFFF4F7F4),
+                            border: _Palette.leaf.withValues(alpha: 0.45),
                             icon: selectedEntry.isCount
                                 ? Icons.numbers
                                 : Icons.videocam_outlined,
-                            iconColor: AppTheme.primaryColor,
+                            iconColor: _Palette.leaf,
                             text: selectedEntry.isCount
                                 ? 'Saved count: ${selectedEntry.countValue ?? 0}'
                                 : hasUrl
                                 ? 'Saved URL: ${selectedEntry.videoUrl ?? ''}'
                                 : 'Uploaded file: ${selectedEntry.originalFileName ?? 'video'}'
                                       '${selectedEntry.resolution != null ? ' (${selectedEntry.resolution})' : ''}',
-                            textColor: _ArenaTheme.text,
+                            textColor: _Palette.text,
                           ),
                         ),
                       if (controller.showSavedEntryBanner &&
@@ -1435,7 +733,7 @@ class _DateLogDialog extends StatelessWidget {
                         Text(
                           'Choose Count or Video on ${DateFormat('dd MMM yyyy').format(controller.startedOn!)} first.',
                           style: const TextStyle(
-                            color: _ArenaTheme.muted,
+                            color: _Palette.muted,
                             height: 1.4,
                           ),
                         )
@@ -1454,9 +752,9 @@ class _DateLogDialog extends StatelessWidget {
                                   ? 'Video'
                                   : 'Video for ${DateFormat('dd MMM yyyy').format(selectedDate)}',
                               style: const TextStyle(
-                                fontWeight: FontWeight.w800,
+                                fontWeight: FontWeight.w600,
                                 fontSize: 16,
-                                color: _ArenaTheme.text,
+                                color: _Palette.text,
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -1505,23 +803,23 @@ class _VideoUploadRuleBanner extends StatelessWidget {
     if (message.isEmpty) return const SizedBox.shrink();
     if (controller.videoUploadLimitReached) {
       return _Banner(
-        color: const Color(0xFF422006),
-        border: const Color(0xFFFBBF24),
+        color: const Color(0xFFFFF3D9),
+        border: const Color(0xFFB87800),
         icon: Icons.block_outlined,
-        iconColor: const Color(0xFFFBBF24),
+        iconColor: const Color(0xFFB87800),
         text: message,
-        textColor: const Color(0xFFFDE68A),
+        textColor: const Color(0xFF6B4700),
       );
     }
     return _Banner(
-      color: const Color(0xFF0F172A),
-      border: AppTheme.primaryColor.withValues(alpha: 0.45),
+      color: const Color(0xFFF4F7F4),
+      border: _Palette.leaf.withValues(alpha: 0.45),
       icon: controller.isSingleVideo
           ? Icons.video_file_outlined
           : Icons.calendar_month_outlined,
-      iconColor: AppTheme.primaryColor,
+      iconColor: _Palette.leaf,
       text: message,
-      textColor: _ArenaTheme.text,
+      textColor: _Palette.text,
     );
   }
 }
@@ -1544,9 +842,9 @@ class _ModeToggle extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
+        color: const Color(0xFFF4F7F4),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _ArenaTheme.panelEdge),
+        border: Border.all(color: _Palette.line),
       ),
       child: Row(
         children: [
@@ -1589,9 +887,7 @@ class _ModeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected
-          ? AppTheme.primaryColor.withValues(alpha: 0.18)
-          : Colors.transparent,
+      color: selected ? _Palette.surface : Colors.transparent,
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         onTap: onTap,
@@ -1604,7 +900,7 @@ class _ModeButton extends StatelessWidget {
               Icon(
                 icon,
                 size: 18,
-                color: selected ? AppTheme.primaryColor : _ArenaTheme.muted,
+                color: selected ? _Palette.leaf : _Palette.muted,
               ),
               const SizedBox(width: 8),
               Flexible(
@@ -1614,8 +910,8 @@ class _ModeButton extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     color: selected
-                        ? AppTheme.primaryColor
-                        : _ArenaTheme.muted,
+                        ? _Palette.leaf
+                        : _Palette.muted,
                   ),
                 ),
               ),
@@ -1631,7 +927,14 @@ class _UrlForm extends StatelessWidget {
   final ParticipantVideoController controller;
   final bool hasSavedUrl;
 
-  const _UrlForm({required this.controller, required this.hasSavedUrl});
+  /// Inline use (no dialog to close). When null, saves and pops the dialog.
+  final Future<bool> Function()? onSubmit;
+
+  const _UrlForm({
+    required this.controller,
+    required this.hasSavedUrl,
+    this.onSubmit,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1641,31 +944,37 @@ class _UrlForm extends StatelessWidget {
         const Text(
           'Paste a video link',
           style: TextStyle(
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w600,
             fontSize: 16,
-            color: _ArenaTheme.text,
+            color: _Palette.text,
           ),
         ),
         const SizedBox(height: 6),
         const Text(
           'YouTube, Google Drive, Vimeo, or any public video URL.',
-          style: TextStyle(color: _ArenaTheme.muted, height: 1.4),
+          style: TextStyle(color: _Palette.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
         TextFormField(
           controller: controller.videoUrlController,
-          style: const TextStyle(color: _ArenaTheme.text),
-          decoration: _gamingInputDecoration('https://...'),
+          style: const TextStyle(color: _Palette.text),
+          decoration: _inputDecoration('https://...'),
         ),
         const SizedBox(height: 14),
         Obx(
           () => PrimaryButton(
             text: hasSavedUrl ? 'Update URL' : 'Save URL',
             icon: Icons.link,
-            isLoading: controller.isSavingUrl.value,
-            onPressed: controller.isSavingUrl.value
+            isLoading:
+                controller.isSavingUrl.value || controller.isStarting.value,
+            onPressed:
+                controller.isSavingUrl.value || controller.isStarting.value
                 ? null
                 : () async {
+                    if (onSubmit != null) {
+                      await onSubmit!();
+                      return;
+                    }
                     final saved = await controller.saveUrl();
                     if (saved && context.mounted) {
                       Navigator.of(context).pop();
@@ -1681,7 +990,10 @@ class _UrlForm extends StatelessWidget {
 class _FileForm extends StatelessWidget {
   final ParticipantVideoController controller;
 
-  const _FileForm({required this.controller});
+  /// Inline use (no dialog to close). When null, uploads and pops the dialog.
+  final Future<bool> Function()? onSubmit;
+
+  const _FileForm({required this.controller, this.onSubmit});
 
   @override
   Widget build(BuildContext context) {
@@ -1695,25 +1007,25 @@ class _FileForm extends StatelessWidget {
           const Text(
             'Upload an MP4 file',
             style: TextStyle(
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
               fontSize: 16,
-              color: _ArenaTheme.text,
+              color: _Palette.text,
             ),
           ),
           const SizedBox(height: 6),
           const Text(
             '720p or 1080p MP4 only. Maximum 500 MB.',
-            style: TextStyle(color: _ArenaTheme.muted, height: 1.4),
+            style: TextStyle(color: _Palette.muted, height: 1.4),
           ),
           if (!canUpload) ...[
             const SizedBox(height: 16),
             _Banner(
-              color: const Color(0xFF422006),
-              border: const Color(0xFFFBBF24),
+              color: const Color(0xFFFFF3D9),
+              border: const Color(0xFFB87800),
               icon: Icons.info_outline,
-              iconColor: const Color(0xFFFBBF24),
+              iconColor: const Color(0xFFB87800),
               text: blockedReason,
-              textColor: const Color(0xFFFDE68A),
+              textColor: const Color(0xFF6B4700),
             ),
           ],
           const SizedBox(height: 16),
@@ -1739,10 +1051,10 @@ class _FileForm extends StatelessWidget {
                     horizontal: 16,
                   ),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.1),
+                    color: _Palette.leaf.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: AppTheme.primaryColor.withValues(alpha: 0.45),
+                      color: _Palette.leaf.withValues(alpha: 0.45),
                       width: 1.5,
                     ),
                   ),
@@ -1753,7 +1065,7 @@ class _FileForm extends StatelessWidget {
                             ? Icons.cloud_upload_outlined
                             : Icons.link_rounded,
                         size: 48,
-                        color: AppTheme.primaryColor,
+                        color: _Palette.leaf,
                       ),
                       const SizedBox(height: 10),
                       Text(
@@ -1767,7 +1079,7 @@ class _FileForm extends StatelessWidget {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: AppTheme.primaryColor,
+                          color: _Palette.leaf,
                         ),
                       ),
                       if (controller.pickedFileName.value.isNotEmpty) ...[
@@ -1775,7 +1087,7 @@ class _FileForm extends StatelessWidget {
                         Text(
                           controller.pickedFileName.value,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: _ArenaTheme.muted),
+                          style: const TextStyle(color: _Palette.muted),
                         ),
                       ],
                     ],
@@ -1791,9 +1103,9 @@ class _FileForm extends StatelessWidget {
               icon: const Icon(Icons.link),
               label: const Text('Use Paste video URL'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.primaryColor,
+                foregroundColor: _Palette.leaf,
                 side: BorderSide(
-                  color: AppTheme.primaryColor.withValues(alpha: 0.55),
+                  color: _Palette.leaf.withValues(alpha: 0.55),
                 ),
               ),
             ),
@@ -1807,10 +1119,16 @@ class _FileForm extends StatelessWidget {
                   ? 'Uploading...'
                   : 'Upload Video',
               icon: Icons.cloud_upload_rounded,
-              isLoading: controller.isUploading.value,
-              onPressed: controller.isUploading.value
+              isLoading:
+                  controller.isUploading.value || controller.isStarting.value,
+              onPressed:
+                  controller.isUploading.value || controller.isStarting.value
                   ? null
                   : () async {
+                      if (onSubmit != null) {
+                        await onSubmit!();
+                        return;
+                      }
                       final saved = await controller.uploadSelectedVideo();
                       if (saved && context.mounted) {
                         Navigator.of(context).pop();
@@ -1828,7 +1146,7 @@ class _FileForm extends StatelessWidget {
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2.2,
-                      color: AppTheme.primaryColor,
+                      color: _Palette.leaf,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1845,8 +1163,8 @@ class _FileForm extends StatelessWidget {
                   Text(
                     '${(controller.uploadProgress.value * 100).round()}%',
                     style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.primaryColor,
+                      fontWeight: FontWeight.w600,
+                      color: _Palette.leaf,
                     ),
                   ),
               ],
@@ -1860,8 +1178,8 @@ class _FileForm extends StatelessWidget {
                     ? null
                     : controller.uploadProgress.value,
                 minHeight: 10,
-                backgroundColor: const Color(0xFF1E293B),
-                color: AppTheme.primaryColor,
+                backgroundColor: const Color(0xFFE3EAE4),
+                color: _Palette.leaf,
               ),
             ),
             const SizedBox(height: 8),
@@ -1871,7 +1189,7 @@ class _FileForm extends StatelessWidget {
                     'This can take up to a minute for large files — please keep this page open.'
                   : 'Do not close this page while the video is uploading.',
               style: const TextStyle(
-                color: _ArenaTheme.muted,
+                color: _Palette.muted,
                 fontSize: 12,
                 height: 1.35,
               ),
@@ -1883,65 +1201,12 @@ class _FileForm extends StatelessWidget {
   }
 }
 
-class _CountHighlightChip extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _CountHighlightChip({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppTheme.primaryColor.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppTheme.primaryColor.withValues(alpha: 0.45),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$label ',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.primaryColor.withValues(alpha: 0.85),
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: AppTheme.primaryColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Preview / Download buttons for a video already saved to Google Drive.
 class _SavedVideoActions extends StatelessWidget {
   final ParticipantVideoController controller;
   final ParticipantVideoModel entry;
 
   const _SavedVideoActions({required this.controller, required this.entry});
-
-  Future<void> _preview(BuildContext context) async {
-    final url = await controller.savedVideoUrl(entry, action: 'preview');
-    if (url == null || !context.mounted) return;
-    await SavedVideoPreviewDialog.show(
-      context,
-      url: url,
-      title: controller.savedVideoFileName(entry),
-      onDownload: () => controller.downloadSavedVideo(entry),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1959,13 +1224,13 @@ class _SavedVideoActions extends StatelessWidget {
         return OutlinedButton.icon(
           onPressed: busy ? null : onPressed,
           style: OutlinedButton.styleFrom(
-            foregroundColor: AppTheme.primaryColor,
-            disabledForegroundColor: AppTheme.primaryColor.withValues(
+            foregroundColor: _Palette.leaf,
+            disabledForegroundColor: _Palette.leaf.withValues(
               alpha: 0.5,
             ),
             padding: const EdgeInsets.symmetric(vertical: 12),
             side: BorderSide(
-              color: AppTheme.primaryColor.withValues(alpha: 0.55),
+              color: _Palette.leaf.withValues(alpha: 0.55),
             ),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
@@ -1977,7 +1242,7 @@ class _SavedVideoActions extends StatelessWidget {
                   height: 16,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: AppTheme.primaryColor,
+                    color: _Palette.leaf,
                   ),
                 )
               : Icon(icon, size: 20),
@@ -1997,7 +1262,7 @@ class _SavedVideoActions extends StatelessWidget {
                 label: 'Preview',
                 icon: Icons.play_circle_outline,
                 active: loading && action == 'preview',
-                onPressed: () => _preview(context),
+                onPressed: () => _previewSavedVideo(context, controller, entry),
               ),
             ),
             const SizedBox(width: 10),
@@ -2056,66 +1321,52 @@ class _Banner extends StatelessWidget {
   }
 }
 
-class _GamingCard extends StatelessWidget {
+/// White surface. [padding] is tighter on phones.
+class _Panel extends StatelessWidget {
   final Widget child;
 
-  const _GamingCard({required this.child});
+  const _Panel({required this.child});
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < HomeLayout.mobile;
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.all(compact ? 16 : 24),
       decoration: BoxDecoration(
-        color: _ArenaTheme.panel,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppTheme.primaryColor.withValues(alpha: 0.45),
-          width: 1.4,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.primaryColor.withValues(alpha: 0.18),
-            blurRadius: 28,
-            spreadRadius: 1,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        color: _Palette.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _Palette.line),
       ),
       child: child,
     );
   }
 }
 
-class _GamingChip extends StatelessWidget {
+class _InfoChip extends StatelessWidget {
   final IconData icon;
   final String label;
 
-  const _GamingChip({required this.icon, required this.label});
+  const _InfoChip({required this.icon, required this.label});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: const Color(0xFFE3EAE4),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _ArenaTheme.panelEdge),
+        border: Border.all(color: _Palette.line),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: AppTheme.primaryColor),
+          Icon(icon, size: 16, color: _Palette.leaf),
           const SizedBox(width: 6),
           Text(
             label,
             style: const TextStyle(
               fontWeight: FontWeight.w700,
-              color: _ArenaTheme.text,
+              color: _Palette.text,
             ),
           ),
         ],
@@ -2124,10 +1375,10 @@ class _GamingChip extends StatelessWidget {
   }
 }
 
-class _GamingFormLabel extends StatelessWidget {
+class _FormLabel extends StatelessWidget {
   final String label;
 
-  const _GamingFormLabel({required this.label});
+  const _FormLabel({required this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -2137,381 +1388,28 @@ class _GamingFormLabel extends StatelessWidget {
         label,
         style: const TextStyle(
           fontWeight: FontWeight.w600,
-          color: _ArenaTheme.muted,
+          color: _Palette.muted,
         ),
       ),
     );
   }
 }
 
-class _ToppersBoard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final ParticipantVideoToppersBoard? board;
-  final bool isLoading;
-  final String error;
-  final bool hasCompetition;
-  final String currentRegistrationNo;
-
-  const _ToppersBoard({
-    required this.title,
-    required this.subtitle,
-    required this.board,
-    required this.isLoading,
-    required this.error,
-    required this.hasCompetition,
-    required this.currentRegistrationNo,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final me = board?.me;
-    final top10 = board?.top10 ?? const <ParticipantVideoTopperEntry>[];
-    final total = board?.totalParticipants ?? 0;
-    final currentUpper = currentRegistrationNo.toUpperCase();
-    final meInTop10 = me != null &&
-        top10.any(
-          (e) =>
-              (e.registrationNo ?? '').trim().toUpperCase() ==
-              (me.registrationNo ?? '').trim().toUpperCase(),
-        );
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
-      decoration: BoxDecoration(
-        color: _ArenaTheme.panel,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: _ArenaTheme.panelEdge),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.primaryColor.withValues(alpha: 0.12),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.emoji_events_outlined, color: _ArenaTheme.gold, size: 22),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title.toUpperCase(),
-                      style: TextStyle(
-                        color: AppTheme.primaryColor,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.1,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        color: _ArenaTheme.muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(height: 1, color: _ArenaTheme.panelEdge),
-          const SizedBox(height: 10),
-          if (isLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            )
-          else if (!hasCompetition)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Text(
-                'Enter participant number to load toppers.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _ArenaTheme.muted, height: 1.35),
-              ),
-            )
-          else if (error.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Text(
-                error,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFFFCA5A5), height: 1.35),
-              ),
-            )
-          else if (top10.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Text(
-                'No count submissions yet.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _ArenaTheme.muted, height: 1.35),
-              ),
-            )
-          else
-            ...top10.map((entry) {
-              final isYou = currentUpper.isNotEmpty &&
-                  (entry.registrationNo ?? '').trim().toUpperCase() ==
-                      currentUpper;
-              return _TopperRow(entry: entry, isYou: isYou);
-            }),
-          if (!isLoading &&
-              hasCompetition &&
-              error.isEmpty &&
-              me != null &&
-              !meInTop10) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-              decoration: BoxDecoration(
-                color: _ArenaTheme.youHighlight.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: AppTheme.primaryColor.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Text(
-                'Your rank: #${me.rank} of $total · ${me.score}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: _ArenaTheme.text,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _TopperRow extends StatelessWidget {
-  final ParticipantVideoTopperEntry entry;
-  final bool isYou;
-
-  const _TopperRow({required this.entry, required this.isYou});
-
-  @override
-  Widget build(BuildContext context) {
-    final name = (entry.participantName ?? '').trim();
-    final regNo = (entry.registrationNo ?? '').trim();
-    final label = name.isNotEmpty ? name : (regNo.isNotEmpty ? regNo : '—');
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: isYou
-            ? _ArenaTheme.youHighlight.withValues(alpha: 0.65)
-            : const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: isYou
-              ? AppTheme.primaryColor.withValues(alpha: 0.55)
-              : _ArenaTheme.panelEdge,
-        ),
-      ),
-      child: Row(
-        children: [
-          _RankBadge(rank: entry.rank),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isYou ? '$label (You)' : label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _ArenaTheme.text,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                if (name.isNotEmpty && regNo.isNotEmpty)
-                  Text(
-                    regNo,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: _ArenaTheme.muted,
-                      fontSize: 11,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppTheme.primaryColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: AppTheme.primaryColor.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Text(
-              '${entry.score}',
-              style: TextStyle(
-                color: AppTheme.primaryColor,
-                fontWeight: FontWeight.w800,
-                fontSize: 13,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Gaming medal / rank pill for leaderboard rows.
-class _RankBadge extends StatelessWidget {
-  final int rank;
-
-  const _RankBadge({required this.rank});
-
-  bool get _isPodium => rank >= 1 && rank <= 3;
-
-  List<Color> get _gradientColors {
-    switch (rank) {
-      case 1:
-        return const [Color(0xFFFFF1A8), Color(0xFFEAB308), Color(0xFFB45309)];
-      case 2:
-        return const [Color(0xFFF1F5F9), Color(0xFF94A3B8), Color(0xFF64748B)];
-      case 3:
-        return const [Color(0xFFFED7AA), Color(0xFFD97706), Color(0xFF9A3412)];
-      default:
-        return const [Color(0xFF334155), Color(0xFF1E293B)];
-    }
-  }
-
-  Color get _glowColor {
-    switch (rank) {
-      case 1:
-        return _ArenaTheme.gold;
-      case 2:
-        return _ArenaTheme.silver;
-      case 3:
-        return _ArenaTheme.bronze;
-      default:
-        return AppTheme.primaryColor;
-    }
-  }
-
-  IconData? get _podiumIcon {
-    switch (rank) {
-      case 1:
-        return Icons.workspace_premium_rounded;
-      case 2:
-        return Icons.military_tech_rounded;
-      case 3:
-        return Icons.emoji_events_rounded;
-      default:
-        return null;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final icon = _podiumIcon;
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: _gradientColors,
-        ),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: _isPodium ? 0.55 : 0.18),
-          width: _isPodium ? 1.6 : 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: _glowColor.withValues(alpha: _isPodium ? 0.55 : 0.22),
-            blurRadius: _isPodium ? 12 : 6,
-            spreadRadius: _isPodium ? 0.5 : 0,
-          ),
-        ],
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (icon != null)
-            Positioned(
-              top: 3,
-              child: Icon(
-                icon,
-                size: 11,
-                color: Colors.black.withValues(alpha: 0.55),
-              ),
-            ),
-          Padding(
-            padding: EdgeInsets.only(top: icon != null ? 8 : 0),
-            child: Text(
-              '$rank',
-              style: TextStyle(
-                color: _isPodium
-                    ? const Color(0xFF111827)
-                    : _ArenaTheme.text,
-                fontWeight: FontWeight.w900,
-                fontSize: _isPodium ? 14 : 13,
-                height: 1,
-                shadows: _isPodium
-                    ? [
-                        Shadow(
-                          color: Colors.white.withValues(alpha: 0.35),
-                          offset: const Offset(0, 1),
-                          blurRadius: 1,
-                        ),
-                      ]
-                    : null,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-InputDecoration _gamingInputDecoration(String hint) {
+InputDecoration _inputDecoration(String hint) {
   return InputDecoration(
     hintText: hint,
-    hintStyle: const TextStyle(color: _ArenaTheme.muted),
+    hintStyle: const TextStyle(color: _Palette.muted),
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
-      borderSide: const BorderSide(color: _ArenaTheme.panelEdge),
+      borderSide: const BorderSide(color: _Palette.line),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide(color: AppTheme.primaryColor, width: 1.5),
+      borderSide: BorderSide(color: _Palette.leaf, width: 1.5),
     ),
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
     filled: true,
-    fillColor: const Color(0xFF0F172A),
+    fillColor: const Color(0xFFF4F7F4),
   );
 }

@@ -126,6 +126,7 @@ class AppRoutes {
   static const String createCompetition = '/admin/competitions/create';
   static const String participantManagement = '/admin/participants';
   static const String schoolsList = '/admin/schools';
+  static const String queueAdmin = '/admin/queue';
 
   // Jury
   static const String juryLogin = '/jury/login';

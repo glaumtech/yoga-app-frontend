@@ -1956,27 +1956,24 @@ class _ParticipantRegistrationFormScreenState
           // Find current value - match by formatted string or group name
           String? currentValue;
           if (controller.standard.value.isNotEmpty) {
+            // Compare ignoring case: the category config may hold "ALL" while
+            // the saved registration returns the group master name "All".
+            final savedGroup = controller.standard.value.trim().toLowerCase();
+            final savedStage =
+                controller.selectedStage.value.trim().toLowerCase();
+            final sameGroup = groupStageEntries
+                .where(
+                  (e) => e.groupName.trim().toLowerCase() == savedGroup,
+                )
+                .toList();
             // The same group (e.g. "V") can exist in several stages — prefer
             // the entry for the registration's own stage.
-            final exact = controller.selectedStage.value.isNotEmpty
-                ? '${controller.standard.value} (GROUP ${controller.selectedStage.value})'
-                : null;
-            final match = (exact != null && allGroupsWithStage.contains(exact))
-                ? exact
-                : allGroupsWithStage.firstWhereOrNull(
-                    (formatted) => formatted.startsWith(
-                      '${controller.standard.value} (GROUP',
-                    ),
-                  );
+            final match = sameGroup.firstWhereOrNull(
+                  (e) => e.stageName.trim().toLowerCase() == savedStage,
+                ) ??
+                sameGroup.firstOrNull;
             if (match != null) {
-              currentValue = match;
-            } else {
-              final matchByName = allGroupsWithStage.firstWhereOrNull(
-                (formatted) =>
-                    formatted.split(' (GROUP').first.trim() ==
-                    controller.standard.value,
-              );
-              currentValue = matchByName;
+              currentValue = '${match.groupName} (GROUP ${match.stageName})';
             }
           }
 
@@ -2082,7 +2079,8 @@ class _ParticipantRegistrationFormScreenState
             minLines: 3,
             maxLines: 4,
             maxLength: 500,
-            keyboardType: TextInputType.streetAddress,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
             textCapitalization: TextCapitalization.words,
             onChanged: viewMode
                 ? null

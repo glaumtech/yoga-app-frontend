@@ -1143,6 +1143,20 @@ class ParticipantRepository {
   }
 
   /// Submit scores for multiple participants with multiple asanas in bulk
+  /// Tells the server that the logged-in jury started scoring. Returns the ids
+  /// Queue Admin has meanwhile moved to another jury (normally none).
+  Future<ApiResponse<List<int>>> startScoring(
+    List<int> participantRegistrationIds,
+  ) => _apiService.getResponse(
+    url: EndPoints.juryScoringStart,
+    apiType: APIType.aPost,
+    body: {'participantRegistrationIds': participantRegistrationIds},
+    fromJson: (json) => [
+      for (final id in (json['notAssigned'] as List? ?? const []))
+        (id as num).toInt(),
+    ],
+  );
+
   Future<ApiResponse<Map<String, dynamic>>> submitBulkScores({
     required int competitionId,
     required int juryId,

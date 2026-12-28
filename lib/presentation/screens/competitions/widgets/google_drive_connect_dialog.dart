@@ -648,8 +648,11 @@ class _GoogleDriveConnectDialogState extends State<GoogleDriveConnectDialog> {
         if (assignment?.needsReconnect == true)
           _notice(assignment?.statusMessage ?? 'This Google account needs to be reconnected.', tone: _Tone.error),
         if (status.scenario == GoogleDriveScenario.legacy)
-          _notice('This competition uses the earlier Drive setup. Reconnect to move it to one-click Google Drive; '
-              'videos already uploaded keep working.', tone: _Tone.info),
+          status.legacyNeedsReconnect
+              ? _notice('Google no longer accepts this connection. Reconnect so participants can upload videos again.',
+                  tone: _Tone.error)
+              : _notice('This competition uses the earlier Drive setup. Reconnect to move it to one-click Google Drive; '
+                  'videos already uploaded keep working.', tone: _Tone.info),
       ],
     );
   }

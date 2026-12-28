@@ -109,6 +109,7 @@ class ReportsUsersTabController extends GetxController {
     }
     if (upper == 'JURY' || upper == 'JURY(S)') return 'JURY(S)';
     if (upper == 'VOLUNTEER' || upper == 'VOLUNTEERS') return 'VOLUNTEERS';
+    if (upper == 'QUEUE_ADMIN' || upper == 'QUEUE ADMIN') return 'QUEUE ADMIN';
 
     return v;
   }
@@ -126,6 +127,7 @@ class ReportsUsersTabController extends GetxController {
       'SPOT REG ADMIN(S)': [],
       'JURY(S)': [],
       'VOLUNTEERS': [],
+      'QUEUE ADMIN': [],
       'OTHERS': [],
     };
 

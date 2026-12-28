@@ -119,8 +119,15 @@ class EndPoints {
       '/participant-registration/import';
   static String juryScoring = '/jury-scoring';
   static String juryScoringSingle = '/jury-scoring/single';
+  static String juryScoringStart = '/jury-scoring/start';
   static String juryScoringResetCompetitionData =
       '/jury-scoring/reset-competition-data';
+
+  /// QUEUE ADMIN
+  static String queueAdminCompetitions = '/queue-admin/competitions';
+  static String queueAdminAssignments = '/queue-admin/assignments';
+  static String queueAdminHistory(int registrationId) =>
+      '/queue-admin/participants/$registrationId/assignments';
 
   /// SCORING
   static String scoringSave = '/scoring/save';

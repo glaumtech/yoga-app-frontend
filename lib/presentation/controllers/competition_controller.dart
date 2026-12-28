@@ -2990,6 +2990,10 @@ class CompetitionController extends GetxController {
   bool get hasLegacyGoogleDrive =>
       googleDriveStatus.value?.scenario == GoogleDriveScenario.legacy;
 
+  bool get legacyGoogleDriveNeedsReconnect =>
+      hasLegacyGoogleDrive &&
+      googleDriveStatus.value?.legacyNeedsReconnect == true;
+
   /// True when participant uploads can use Google Drive after saving.
   bool get hasGoogleDriveForUploads {
     if (_editingCompetitionId == null) {
@@ -2997,7 +3001,7 @@ class CompetitionController extends GetxController {
     }
     final assignment = googleDriveAssignment;
     if (assignment != null) return !assignment.needsReconnect;
-    return hasLegacyGoogleDrive;
+    return hasLegacyGoogleDrive && !legacyGoogleDriveNeedsReconnect;
   }
 
   /// Loads the Drive state for the form from the backend.
@@ -3110,7 +3114,8 @@ class CompetitionController extends GetxController {
     if (!requiresGoogleDriveFolder) return null;
     if (!hasGoogleDriveForUploads) {
       final assignment = googleDriveAssignment;
-      if (assignment != null && assignment.needsReconnect) {
+      if ((assignment != null && assignment.needsReconnect) ||
+          legacyGoogleDriveNeedsReconnect) {
         return 'Reconnect Google Drive so participants can upload their videos.';
       }
       return 'Connect Google Drive so participants can upload their videos.';

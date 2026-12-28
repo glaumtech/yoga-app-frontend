@@ -56,12 +56,16 @@ class ParticipantVideoLoginPreview {
   final String? competitionName;
   final String? categoryName;
 
+  /// Online Asanas category judged on video: no toppers.
+  final bool asanaVideoOnly;
+
   const ParticipantVideoLoginPreview({
     this.registrationNo,
     this.participantName,
     this.competitionId,
     this.competitionName,
     this.categoryName,
+    this.asanaVideoOnly = false,
   });
 
   factory ParticipantVideoLoginPreview.fromJson(Map<String, dynamic>? json) {
@@ -76,6 +80,7 @@ class ParticipantVideoLoginPreview {
           : int.tryParse(json['competitionId']?.toString() ?? ''),
       competitionName: json['competitionName']?.toString(),
       categoryName: json['categoryName']?.toString(),
+      asanaVideoOnly: json['asanaVideoOnly'] == true,
     );
   }
 }
@@ -212,6 +217,9 @@ class ParticipantVideoSession {
 
   /// Successful video saves (file or URL) so far.
   final int videoUploadsUsed;
+
+  /// Online Asanas category judged on video: no daily log, calendar or toppers.
+  final bool asanaVideoOnly;
   final int? competitionId;
   final int? categoryId;
   final int? stageId;
@@ -246,6 +254,7 @@ class ParticipantVideoSession {
     this.videoUploadMode,
     this.maxVideoUploads,
     this.videoUploadsUsed = 0,
+    this.asanaVideoOnly = false,
     this.competitionId,
     this.categoryId,
     this.stageId,
@@ -323,6 +332,7 @@ class ParticipantVideoSession {
     String? videoUploadMode,
     int? maxVideoUploads,
     int? videoUploadsUsed,
+    bool? asanaVideoOnly,
     int? competitionId,
     int? categoryId,
     int? stageId,
@@ -354,6 +364,7 @@ class ParticipantVideoSession {
       videoUploadMode: videoUploadMode ?? this.videoUploadMode,
       maxVideoUploads: maxVideoUploads ?? this.maxVideoUploads,
       videoUploadsUsed: videoUploadsUsed ?? this.videoUploadsUsed,
+      asanaVideoOnly: asanaVideoOnly ?? this.asanaVideoOnly,
       competitionId: competitionId ?? this.competitionId,
       categoryId: categoryId ?? this.categoryId,
       stageId: stageId ?? this.stageId,
@@ -450,6 +461,7 @@ class ParticipantVideoSession {
       videoUploadsUsed: json['videoUploadsUsed'] is int
           ? json['videoUploadsUsed'] as int
           : int.tryParse(json['videoUploadsUsed']?.toString() ?? '') ?? 0,
+      asanaVideoOnly: json['asanaVideoOnly'] == true,
       competitionId: json['competitionId'] is int
           ? json['competitionId'] as int
           : int.tryParse(json['competitionId']?.toString() ?? ''),

@@ -219,6 +219,17 @@ class AdminSidebar extends StatelessWidget {
                         context.go(AppRoutes.participantManagement);
                       },
                     ),
+                  if (permissionStore.has('MENU_QUEUE_ADMIN'))
+                    _buildMenuItem(
+                      context,
+                      title: 'QUEUE ADMIN',
+                      icon: Icons.format_list_numbered,
+                      route: AppRoutes.queueAdmin,
+                      currentLocation: currentLocation,
+                      onTap: () {
+                        context.go(AppRoutes.queueAdmin);
+                      },
+                    ),
                   if (permissionStore.has('MENU_INSTITUTIONS'))
                     _buildMenuItem(
                       context,

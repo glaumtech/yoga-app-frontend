@@ -83,6 +83,7 @@ class ReportsUsersTab extends StatelessWidget {
               'SPOT REG ADMIN(S)',
               'JURY(S)',
               'VOLUNTEERS',
+              'QUEUE ADMIN',
               'OTHERS',
             ].expand((type) {
               final users = grouped[type] ?? const <UserManagementModel>[];
@@ -136,6 +137,7 @@ class ReportsUsersTab extends StatelessWidget {
       'SPOT REG ADMIN(S)',
       'JURY(S)',
       'VOLUNTEERS',
+      'QUEUE ADMIN',
     ];
 
     return Obx(() {

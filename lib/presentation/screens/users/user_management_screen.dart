@@ -65,6 +65,17 @@ Widget _buildEmailField(
           return null;
         },
       ),
+      Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: Text(
+          'The OTP to reset or change the password will be sent to this email. '
+          'Enter an active email the user can access.',
+          style: TextStyle(
+            fontSize: labelFontSize < 16 ? 11 : 12,
+            color: Colors.grey[600],
+          ),
+        ),
+      ),
     ],
   );
 }
@@ -2420,6 +2431,9 @@ class UserManagementScreen extends StatelessWidget {
       case 'VOLUNTEERS':
         chipColor = Colors.green;
         break;
+      case 'QUEUE ADMIN':
+        chipColor = Colors.lightBlue;
+        break;
       default:
         chipColor = Colors.grey;
     }
@@ -2940,6 +2954,9 @@ Widget _buildTypeChip(String type) {
       break;
     case 'VOLUNTEERS':
       chipColor = Colors.green;
+      break;
+    case 'QUEUE ADMIN':
+      chipColor = Colors.lightBlue;
       break;
     default:
       chipColor = Colors.grey;

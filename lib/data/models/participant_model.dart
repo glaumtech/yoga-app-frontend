@@ -17,6 +17,7 @@ class ParticipantModel {
   /// Server storage path for bonafied certificate (e.g. certificates/abc.pdf).
   final String? bonafiedCertificate;
   final String? participantCode; // Participant code like 'MEM0006'
+  final int? queueNumber; // Set in jury queues run by Queue Admin
   final String? registrationNo; // Registration number like 'CGA001'
   final DateTime createdAt;
   final DateTime? updatedAt;
@@ -82,6 +83,7 @@ class ParticipantModel {
     this.photoUrl,
     this.bonafiedCertificate,
     this.participantCode,
+    this.queueNumber,
     this.registrationNo,
     DateTime? createdAt,
     this.updatedAt,
@@ -171,6 +173,7 @@ class ParticipantModel {
                   json['bonafied_certificate'] ??
                   json['bonafideCertificate'])
               ?.toString(),
+      queueNumber: int.tryParse(json['queueNumber']?.toString() ?? ''),
       participantCode: (json['participantCode'] ?? json['participant_code'])
           ?.toString(),
       registrationNo:
@@ -393,6 +396,7 @@ class ParticipantModel {
     String? photoUrl,
     String? bonafiedCertificate,
     String? participantCode,
+    int? queueNumber,
     String? registrationNo,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -438,6 +442,7 @@ class ParticipantModel {
       photoUrl: photoUrl ?? this.photoUrl,
       bonafiedCertificate: bonafiedCertificate ?? this.bonafiedCertificate,
       participantCode: participantCode ?? this.participantCode,
+      queueNumber: queueNumber ?? this.queueNumber,
       registrationNo: registrationNo ?? this.registrationNo,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

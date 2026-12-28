@@ -19,6 +19,9 @@ String displayRoleName(String? typeName) {
     case 'SPOT_REG_ADMIN':
     case 'SPOT REG ADMIN':
       return 'Spot Registration Admin';
+    case 'QUEUE_ADMIN':
+    case 'QUEUE ADMIN':
+      return 'Queue Admin';
     case 'VOLUNTEER':
     case 'VOLUNTEERS':
       return 'Volunteer';

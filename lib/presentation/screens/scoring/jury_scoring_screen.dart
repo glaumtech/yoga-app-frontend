@@ -1435,7 +1435,7 @@ class JuryScoringScreen extends StatelessWidget {
                                             participant.participantCode ??
                                             'N/A')
                                         .toString(),
-                                name: participant.participantName,
+                                name: participant.queueNumber == null ? participant.participantName : '${participant.queueNumber}. ${participant.participantName}',
                                 checked:
                                     controller
                                         .selectedParticipantCheckboxes[participantId] ??
@@ -1593,7 +1593,7 @@ class JuryScoringScreen extends StatelessWidget {
                                               participant.participantCode ??
                                               'N/A')
                                           .toString(),
-                                  name: participant.participantName,
+                                  name: participant.queueNumber == null ? participant.participantName : '${participant.queueNumber}. ${participant.participantName}',
                                   checked:
                                       controller
                                           .selectedParticipantCheckboxes[participantId] ??

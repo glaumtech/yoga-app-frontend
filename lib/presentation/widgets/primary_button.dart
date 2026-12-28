@@ -74,13 +74,20 @@ class PrimaryButton extends StatelessWidget {
     }
 
     if (icon != null) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 20),
-          if (text.trim().isNotEmpty) ...[const SizedBox(width: 8), Text(text)],
-        ],
+      // Shrink slightly on narrow cards instead of overflowing the button.
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20),
+            if (text.trim().isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Text(text),
+            ],
+          ],
+        ),
       );
     }
 

@@ -781,8 +781,31 @@ class JuryScoringController extends GetxController {
       }
     }
 
+    final started = any && !hasScoresEntered.value;
     hasScoresEntered.value = any;
     canSubmitScores.value = currentAsanaComplete;
+    if (started && !tieBreakerMode.value) _reportScoringStarted();
+  }
+
+  /// From the first score on, Queue Admin can no longer move these participants.
+  /// If one was moved just before, reload so the jury does not score in vain.
+  /// A failed call is ignored: the server checks again when scores are submitted.
+  Future<void> _reportScoringStarted() async {
+    final ids = [
+      for (final participant in currentParticipants)
+        if (int.tryParse(participant.id ?? '') case final id?) id,
+    ];
+    if (ids.isEmpty) return;
+    final response = await _participantRepository.startScoring(ids);
+    if (isClosed || !response.success || (response.data ?? []).isEmpty) return;
+    _showSnackbar(
+      title: 'Queue changed',
+      message:
+          'A participant was assigned to another jury. '
+          'Your queue has been reloaded.',
+      backgroundColor: Colors.orange,
+    );
+    await loadParticipantsForSelection();
   }
 
   // Get score for a participant's asana

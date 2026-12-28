@@ -362,18 +362,18 @@ class AuthController extends GetxController {
                     if (needsFirstCompetition) {
                       context.go(AppRoutes.createCompetition);
                     } else {
-                      _navigateAfterAdminLogin(context);
+                      navigateAfterAdminLogin(context);
                     }
                   }
                 } else {
-                  _navigateAfterAdminLogin(context);
+                  navigateAfterAdminLogin(context);
                 }
               } else {
-                _navigateAfterAdminLogin(context);
+                navigateAfterAdminLogin(context);
               }
             } catch (e) {
               print('Error checking user type: $e');
-              _navigateAfterAdminLogin(context);
+              navigateAfterAdminLogin(context);
             }
           }
         } else {
@@ -390,12 +390,14 @@ class AuthController extends GetxController {
     }
   }
 
-  void _navigateAfterAdminLogin(BuildContext context) {
+  void navigateAfterAdminLogin(BuildContext context) {
     final permissionStore = Get.isRegistered<PermissionStore>()
         ? Get.find<PermissionStore>()
         : Get.put(PermissionStore());
     if (permissionStore.canAccessAdminDashboard()) {
       context.go(AppRoutes.adminDashboard);
+    } else if (permissionStore.has('MENU_QUEUE_ADMIN')) {
+      context.go(AppRoutes.queueAdmin);
     } else {
       context.go(AppRoutes.home);
     }

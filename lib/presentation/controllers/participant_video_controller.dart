@@ -83,6 +83,22 @@ class ParticipantVideoController extends GetxController {
 
   bool get hasStarted => session.value?.hasStarted == true;
 
+  /// Online Asanas: login, video upload, review and downloads only.
+  bool get isAsanaVideoOnly =>
+      session.value?.asanaVideoOnly ??
+      loginPreview.value?.asanaVideoOnly ??
+      false;
+
+  /// Saved videos, newest first.
+  List<ParticipantVideoModel> get savedVideos =>
+      (session.value?.entries ?? const <ParticipantVideoModel>[])
+          .where((entry) => entry.hasUrl || entry.hasFile)
+          .toList()
+          .reversed
+          .toList();
+
+  bool get isSubmissionPeriodOver => hasStarted && isDurationExpiredDate(today);
+
   bool get canUploadFile => session.value?.driveUploadEnabled == true;
 
   DateTime get today {
@@ -213,8 +229,8 @@ class ParticipantVideoController extends GetxController {
     final current = session.value;
     if (current == null || activeMode != modeVideo) return '';
     if (!current.isSingleVideo) {
-      return 'This is a daily video competition. You can save one video per day. '
-          'If you upload again on the same day, only your latest video is kept.';
+      return 'You can save one video per day. '
+          'Uploading again on the same day replaces that day\'s video.';
     }
     final limit = current.maxVideoUploads;
     if (limit == null) {
@@ -223,11 +239,9 @@ class ParticipantVideoController extends GetxController {
     if (current.videoUploadLimitReached) {
       return videoUploadLimitMessage;
     }
-    final used = current.videoUploadsUsed;
     final left = current.videoUploadsRemaining ?? 0;
-    return 'This competition accepts one video. You can upload up to $limit '
-        '${limit == 1 ? 'time' : 'times'}, and each new upload replaces your previous video. '
-        'Uploads used: $used of $limit ($left left).';
+    return 'Submit one video. Each new upload replaces the last one. '
+        'You have $left of $limit ${limit == 1 ? 'upload' : 'uploads'} left.';
   }
 
   String get videoUploadLimitMessage {
@@ -518,7 +532,7 @@ class ParticipantVideoController extends GetxController {
         competitionId ??
         session.value?.competitionId ??
         loginPreview.value?.competitionId;
-    if (competition == null) {
+    if (competition == null || isAsanaVideoOnly) {
       toppers.value = null;
       toppersError.value = '';
       return;
@@ -1011,6 +1025,74 @@ class ParticipantVideoController extends GetxController {
       return false;
     } finally {
       isSavingCount.value = false;
+    }
+  }
+
+  /// Asanas have no calendar or Start step: submissions are saved for today,
+  /// and the server-side log is started on the first one.
+  Future<bool> _prepareAsanaSubmission() async {
+    if (!hasStarted) {
+      isStarting.value = true;
+      errorMessage.value = '';
+      successMessage.value = '';
+      // Applying the started session re-hydrates the form, so keep the input.
+      final typedUrl = videoUrlController.text;
+      final fileMode = useFileUpload.value;
+      selectedDate.value = today;
+      try {
+        final response = await _repository.start();
+        if (!response.success || response.data == null) {
+          errorMessage.value =
+              response.message ?? 'Could not submit the video.';
+          return false;
+        }
+        _applySession(response.data!);
+        videoUrlController.text = typedUrl;
+        useFileUpload.value = fileMode;
+      } catch (_) {
+        errorMessage.value = 'Could not submit the video.';
+        return false;
+      } finally {
+        isStarting.value = false;
+      }
+    }
+    selectedDate.value = today;
+    return true;
+  }
+
+  Future<bool> submitAsanaUrl() async {
+    if (isStarting.value || isSavingUrl.value) return false;
+    if (videoUrlController.text.trim().isEmpty) {
+      successMessage.value = '';
+      errorMessage.value = 'Enter a video URL.';
+      return false;
+    }
+    if (!await _prepareAsanaSubmission()) return false;
+    return saveUrl();
+  }
+
+  Future<bool> submitAsanaFile() async {
+    if (isStarting.value || isUploading.value) return false;
+    if (!await _prepareAsanaSubmission()) return false;
+    final saved = await uploadSelectedVideo();
+    if (saved) pickedFileName.value = '';
+    return saved;
+  }
+
+  /// Opens a submitted external link (YouTube, Drive, ...) in a new tab.
+  Future<void> openSavedUrl(ParticipantVideoModel entry) async {
+    final uri = Uri.tryParse(entry.videoUrl?.trim() ?? '');
+    var opened = false;
+    if (uri != null) {
+      try {
+        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        opened = false;
+      }
+    }
+    if (!opened) {
+      successMessage.value = '';
+      errorMessage.value = 'Could not open the video link.';
     }
   }
 

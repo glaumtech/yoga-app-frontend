@@ -1520,7 +1520,8 @@ class BulkRegistrationScreen extends StatelessWidget {
                       minLines: 2,
                       maxLines: 4,
                       maxLength: 500,
-                      keyboardType: TextInputType.streetAddress,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
                       textCapitalization: TextCapitalization.words,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
