@@ -130,6 +130,15 @@ void main() {
     expect(find.text('Continue with Google'), findsOneWidget);
   });
 
+  testWidgets('Google sign-in can be changed before any account is connected', (tester) async {
+    await pumpDialog(tester, driveStatus(scenario: GoogleDriveScenario.noConnections));
+    await tester.tap(find.text('Change Google sign-in'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Set up Google sign-in'), findsOneWidget);
+    expect(find.byKey(const ValueKey('oauth-client-id')), findsOneWidget);
+  });
+
   testWidgets('backend errors are shown with a retry action', (tester) async {
     final status = driveStatus(
       scenario: GoogleDriveScenario.organizerHasConnections,

@@ -7,6 +7,7 @@ import '../../../../data/models/google_drive_models.dart';
 import '../../../../data/repositories/google_drive_repository.dart';
 import '../../../controllers/competition_controller.dart';
 import '../../../widgets/form_label_with_hint.dart';
+import '../../help/google_drive_guide/google_drive_guide_screen.dart';
 import 'google_drive_connect_dialog.dart';
 
 /// "Google Drive for video uploads" in the competition form: shows the
@@ -262,6 +263,12 @@ class GoogleDriveUploadSection extends StatelessWidget {
                 ],
               ],
             ),
+          ),
+          TextButton.icon(
+            key: const ValueKey('google-drive-setup-guide'),
+            onPressed: () => openGoogleDriveGuide(context),
+            icon: const Icon(Icons.help_outline_rounded, size: 18),
+            label: const Text('Setup guide'),
           ),
           if (driveError != null) _inlineMessage(driveError, _red),
           if (driveError == null && !readOnly && ok != null && message.isNotEmpty)

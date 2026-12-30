@@ -951,6 +951,10 @@ class _GoogleDriveConnectDialogState extends State<GoogleDriveConnectDialog> {
           cancel,
           if (canGoBack)
             TextButton(onPressed: flow.manage, child: const Text('Use a connected account')),
+          // Without a connected account there is no "Manage" screen, so a wrong or
+          // blocked OAuth client must be replaceable from here.
+          if (!flow.awaitingGoogle)
+            TextButton(onPressed: flow.showSetupClient, child: const Text('Change Google sign-in')),
           _GoogleButton(
             busy: flow.preparingPopup || flow.awaitingGoogle,
             enabled: flow.googleSupported && !flow.preparingPopup,

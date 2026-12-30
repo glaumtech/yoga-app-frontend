@@ -109,7 +109,10 @@ class AppRoutes {
     ).toString();
   }
   static const String settings = '/admin/settings';
+  /// Standalone Google Drive setup guide (opened in a new browser tab).
+  static const String googleDriveGuide = '/help/google-drive-guide';
   static const String settingsCertificateTab = 'certificate';
+  static const String settingsGoogleDriveGuideTab = 'google-drive-guide';
 
   static String settingsPath({String? tab}) {
     final requestedTab = tab?.trim();

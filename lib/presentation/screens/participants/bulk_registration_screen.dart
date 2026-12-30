@@ -1027,14 +1027,17 @@ class BulkRegistrationScreen extends StatelessWidget {
             () => Column(
               children: [
                 ...controller.bulkRegistrationRows.asMap().entries.map((entry) {
-                  return _buildTableRow(
-                    context,
-                    controller,
-                    competitionController,
-                    entry.key,
-                    entry.value,
-                    isMobile,
-                    isTablet,
+                  return KeyedSubtree(
+                    key: ObjectKey(entry.value),
+                    child: _buildTableRow(
+                      context,
+                      controller,
+                      competitionController,
+                      entry.key,
+                      entry.value,
+                      isMobile,
+                      isTablet,
+                    ),
                   );
                 }),
               ],
@@ -1042,6 +1045,10 @@ class BulkRegistrationScreen extends StatelessWidget {
           )
         else
           Obx(() {
+            // Read the rows here, not inside LayoutBuilder: its builder runs
+            // during layout, outside Obx tracking, so add/remove/import
+            // would not refresh the table.
+            final rows = controller.bulkRegistrationRows.toList();
             final showAddress = controller.bulkShowsPostalAddressColumn;
             final minWidth = showAddress
                 ? _kBulkTableMinWidthWithAddress
@@ -1057,15 +1064,18 @@ class BulkRegistrationScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildTableHeader(showAddress),
-                      ...controller.bulkRegistrationRows.asMap().entries.map(
-                        (entry) => _buildTableRow(
-                          context,
-                          controller,
-                          competitionController,
-                          entry.key,
-                          entry.value,
-                          isMobile,
-                          isTablet,
+                      ...rows.asMap().entries.map(
+                        (entry) => KeyedSubtree(
+                          key: ObjectKey(entry.value),
+                          child: _buildTableRow(
+                            context,
+                            controller,
+                            competitionController,
+                            entry.key,
+                            entry.value,
+                            isMobile,
+                            isTablet,
+                          ),
                         ),
                       ),
                     ],

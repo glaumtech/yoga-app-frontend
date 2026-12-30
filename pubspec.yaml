@@ -90,6 +90,10 @@ dependencies:
   pdfx: ^2.9.2
   image: ^4.8.0
 
+  # Google Drive setup guide: PDF generation and save / share
+  pdf: ^3.11.3
+  printing: ^5.14.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -118,6 +122,25 @@ flutter:
     - assets/images/banners/banner-2.jpg
     - assets/images/banners/banner-3.jpg
     - assets/images/videos/app-inaguration.mp4
+    - assets/images/google_drive_guide/organization_connection/
+    - assets/images/google_drive_guide/google_cloud_project/
+    - assets/images/google_drive_guide/drive_api/
+    - assets/images/google_drive_guide/branding/
+    - assets/images/google_drive_guide/audience/
+    - assets/images/google_drive_guide/data_access/
+    - assets/images/google_drive_guide/oauth_client/
+    - assets/images/google_drive_guide/verification/
+    - assets/images/google_drive_guide/troubleshooting/
+    - assets/fonts/guide_tamil/OFL.txt
+
+  # Noto Sans Tamil (SIL OFL 1.1) + pre-shaped syllables for the guide PDF.
+  # Built by tool/google_drive_guide/build_tamil_font.py.
+  fonts:
+    - family: YogaGuideTamil
+      fonts:
+        - asset: assets/fonts/guide_tamil/YogaGuideTamil-Regular.ttf
+        - asset: assets/fonts/guide_tamil/YogaGuideTamil-Bold.ttf
+          weight: 700
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

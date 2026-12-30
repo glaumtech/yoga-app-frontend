@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/permission_store.dart';
+import '../../../routes/app_routes.dart';
 import '../../controllers/settings_controller.dart';
 import '../../controllers/user_management_controller.dart';
 import '../../widgets/admin_sidebar_layout.dart';
@@ -13,6 +14,7 @@ import 'theme/theme_tab.dart';
 import 'reset_scoring/reset_scoring_data_tab.dart';
 import 'amount_config/amount_config_tab.dart';
 import 'legal/legal_document_settings_tab.dart';
+import '../help/google_drive_guide/google_drive_guide_screen.dart';
 
 /// Re-enable when Imports settings are ready to ship.
 const bool _kShowImportsTab = false;
@@ -108,6 +110,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         label: 'Theme',
         view: const SettingsThemeTab(),
         requiredKey: 'SHOW_SETTINGS_THEME_TAB',
+        applicationAdminOnly: false,
+      ),
+      (
+        id: AppRoutes.settingsGoogleDriveGuideTab,
+        label: 'Google Drive Guide',
+        view: const GoogleDriveGuideHome(),
+        // Same permission the backend asks for to connect Google Drive.
+        requiredKey: 'MENU_COMPETITIONS',
         applicationAdminOnly: false,
       ),
       (

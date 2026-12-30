@@ -16,6 +16,7 @@ import '../presentation/screens/home/public_competition_participants_screen.dart
 import '../presentation/screens/about/about_screen.dart';
 import '../presentation/screens/contact/contact_screen.dart';
 import '../presentation/screens/legal/static_legal_screen.dart';
+import '../presentation/screens/help/google_drive_guide/google_drive_guide_screen.dart';
 import '../presentation/screens/admin/admin_dashboard_screen.dart';
 
 import '../presentation/screens/schools/schools_screen.dart';
@@ -178,6 +179,10 @@ class AppRouter {
           !isPublicSchools) {
         return AppRoutes.login;
       }
+
+      // Any logged-in user may read the guide, also while the first-competition
+      // or organization setup below is still pending (that is when it is needed).
+      if (location == AppRoutes.googleDriveGuide) return null;
 
       // If logged in, check admin routes and redirect JURY users
       if (token != null) {
@@ -369,6 +374,11 @@ class AppRouter {
         path: AppRoutes.contact,
         name: 'contact',
         builder: (context, state) => const ContactScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.googleDriveGuide,
+        name: 'google-drive-guide',
+        builder: (context, state) => const GoogleDriveGuideScreen(),
       ),
       GoRoute(
         path: AppRoutes.legal,
