@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../routes/app_routes.dart';
+import '../../controllers/auth_controller.dart';
 import '../../controllers/user_management_controller.dart';
 import '../../widgets/custom_loader.dart';
 
@@ -40,7 +41,13 @@ class _JuryTokenLoginScreenState extends State<JuryTokenLoginScreen> {
     if (!mounted) return;
 
     if (success) {
-      context.go(AppRoutes.juryScoring);
+      final user = controller.currentUser.value;
+      final role = (user?.userTypeName ?? user?.type ?? '').toUpperCase();
+      if (role.contains('JURY')) {
+        context.go(AppRoutes.juryScoring);
+      } else {
+        Get.find<AuthController>().navigateAfterAdminLogin(context);
+      }
       return;
     }
 
@@ -84,7 +91,7 @@ class _JuryTokenLoginScreenState extends State<JuryTokenLoginScreen> {
                   const CustomLoader(),
                   const SizedBox(height: 12),
                   const Text(
-                    'Please wait while we verify your jury login link.',
+                    'Please wait while we verify your login link.',
                     textAlign: TextAlign.center,
                   ),
                 ] else ...[

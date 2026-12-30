@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../core/layout/home_layout.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/online_participant_login_url.dart';
+import '../../../data/models/participant_video_model.dart';
 import '../../../routes/app_routes.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/participant_video_controller.dart';
@@ -13,10 +14,46 @@ import '../../controllers/user_management_controller.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/custom_loader.dart';
 import '../../widgets/footer_section.dart';
-import '../../widgets/form_label_with_hint.dart';
 import '../../widgets/pinned_scroll_views.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/saved_video_preview_dialog.dart';
 import '../home/home_landing_sections.dart';
+
+part 'participant_video_logged_in_view.dart';
+
+/// Daylight palette for the participant pages. Greens follow the app's theme
+/// colour, darkened so text and buttons stay readable. Marigold is reserved for
+/// prizes and certificates.
+class _Palette {
+  static const Color ground = Color(0xFFEDF2ED);
+  static const Color surface = Colors.white;
+  static const Color line = Color(0xFFD3DDD4);
+  static const Color text = Color(0xFF1A2B20);
+  static const Color muted = Color(0xFF56665B);
+  static const Color marigold = Color(0xFFF2A81D);
+  static const Color marigoldSoft = Color(0xFFFFF3D9);
+  static const Color marigoldText = Color(0xFF6B4700);
+
+  static Color get leaf =>
+      Color.lerp(AppTheme.primaryColor, const Color(0xFF0B2414), 0.42)!;
+  static Color get leafDeep =>
+      Color.lerp(AppTheme.primaryColor, const Color(0xFF0B2414), 0.72)!;
+  static Color get leafSoft =>
+      Color.alphaBlend(AppTheme.primaryColor.withValues(alpha: 0.14), surface);
+}
+
+const TextStyle _sectionTitle = TextStyle(
+  fontSize: 18,
+  fontWeight: FontWeight.w600,
+  height: 1.3,
+  color: _Palette.text,
+);
+
+const TextStyle _supportingText = TextStyle(
+  fontSize: 14,
+  height: 1.5,
+  color: _Palette.muted,
+);
 
 class ParticipantVideoUploadScreen extends StatefulWidget {
   final String? registrationNo;
@@ -30,33 +67,82 @@ class ParticipantVideoUploadScreen extends StatefulWidget {
 
 class _ParticipantVideoUploadScreenState
     extends State<ParticipantVideoUploadScreen> {
+  String? _lastAppliedRegistrationNo;
+  bool _registrationApplyScheduled = false;
+
+  ParticipantVideoController get _videoController {
+    if (!Get.isRegistered<ParticipantVideoController>()) {
+      Get.put(ParticipantVideoController(), permanent: true);
+    }
+    return Get.find<ParticipantVideoController>();
+  }
+
   @override
   void initState() {
     super.initState();
-    final controller = Get.put(ParticipantVideoController());
-    final regNo = _resolveRegistrationNo();
-    if (regNo != null && regNo.isNotEmpty) {
-      controller.applyQrRegistrationNo(regNo);
-    }
+    final controller = _videoController;
+    controller.restoreLoginDraft();
+    _scheduleApplyResolvedRegistrationNo();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _applyResolvedRegistrationNo();
+    _scheduleApplyResolvedRegistrationNo();
   }
 
   @override
   void didUpdateWidget(covariant ParticipantVideoUploadScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _applyResolvedRegistrationNo();
+    _scheduleApplyResolvedRegistrationNo();
+  }
+
+  /// Applying QR/login Rx updates during build/update triggers Flutter web
+  /// window assertions. Always run after the current frame.
+  void _scheduleApplyResolvedRegistrationNo() {
+    if (_registrationApplyScheduled) return;
+    _registrationApplyScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _registrationApplyScheduled = false;
+      if (!mounted) return;
+      _applyResolvedRegistrationNo();
+    });
   }
 
   void _applyResolvedRegistrationNo() {
     if (!Get.isRegistered<ParticipantVideoController>()) return;
-    Get.find<ParticipantVideoController>().applyQrRegistrationNo(
-      _resolveRegistrationNo(),
-    );
+    final controller = Get.find<ParticipantVideoController>();
+    controller.restoreLoginDraft();
+    final regNo = _resolveRegistrationNo();
+    final normalized = regNo?.trim();
+    if (controller.preferFullLoginForm.value) {
+      final current = controller.registrationNoController.text.trim();
+      final sameAsCurrent =
+          normalized != null &&
+          normalized.isNotEmpty &&
+          current.isNotEmpty &&
+          normalized.toUpperCase() == current.toUpperCase();
+      if (normalized == null || normalized.isEmpty || sameAsCurrent) {
+        controller.loginFromQr.value = false;
+        return;
+      }
+      controller.preferFullLoginForm.value = false;
+    }
+    if (normalized != null && normalized.isNotEmpty) {
+      final sameAsLast =
+          _lastAppliedRegistrationNo?.toUpperCase() == normalized.toUpperCase();
+      final alreadyQr =
+          controller.loginFromQr.value &&
+          controller.registrationNoController.text.trim().toUpperCase() ==
+              normalized.toUpperCase();
+      if (sameAsLast && alreadyQr) return;
+      _lastAppliedRegistrationNo = normalized;
+      controller.applyQrRegistrationNo(normalized);
+    } else if (controller.loginFromQr.value) {
+      // Left a QR deep-link (Home / another tab). Keep saved DOB + ID.
+      _lastAppliedRegistrationNo = null;
+      controller.applyQrRegistrationNo(null);
+    }
   }
 
   String? _resolveRegistrationNo() {
@@ -73,7 +159,7 @@ class _ParticipantVideoUploadScreenState
 
   @override
   Widget build(BuildContext context) {
-    final controller = Get.put(ParticipantVideoController());
+    final controller = _videoController;
     final userController = Get.put(UserManagementController());
     final authController = Get.isRegistered<AuthController>()
         ? Get.find<AuthController>()
@@ -84,7 +170,7 @@ class _ParticipantVideoUploadScreenState
     final padH = HomeLayout.sectionHorizontalPadding(width);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8F6),
+      backgroundColor: _Palette.ground,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(72),
         child: Obx(() {
@@ -111,17 +197,26 @@ class _ParticipantVideoUploadScreenState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(padH, 24, padH, 32),
-                    child: controller.isLoggedIn
-                        ? _UploadPanel(
-                            controller: controller,
-                            isMobile: isMobile,
-                          )
-                        : _LoginPanel(controller: controller),
+              DecoratedBox(
+                decoration: const BoxDecoration(color: _Palette.ground),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        isMobile ? 16 : padH,
+                        isMobile ? 24 : 40,
+                        isMobile ? 16 : padH,
+                        isMobile ? 32 : 56,
+                      ),
+                      child: Theme(
+                        data: _participantTheme(context),
+                        child: _ParticipantLayout(
+                          controller: controller,
+                          isMobile: isMobile,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -141,30 +236,117 @@ class _LoginPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Card(
+    return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Online Participant login',
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: AppTheme.primaryColor,
-            ),
-          ),
-          const SizedBox(height: 8),
           Obx(() {
-            if (controller.loginFromQr.value) {
-              return Text(
-                'Confirm your date of birth to continue. '
-                'Only participants registered in an Online category can continue.',
-                style: TextStyle(color: AppColors.textMuted, height: 1.4),
-              );
-            }
-            return Text(
-              'Sign in with your Participant ID (registration number) and date of birth. '
-              'Only participants registered in an Online category can continue.',
-              style: TextStyle(color: AppColors.textMuted, height: 1.4),
+            final fromQr = controller.loginFromQr.value;
+            final preview = controller.loginPreview.value;
+            final loadingPreview = controller.isLoadingLoginPreview.value;
+            final previewError = controller.loginPreviewError.value;
+            final name = (preview?.participantName ?? '').trim();
+            final participantNo =
+                (preview?.registrationNo ??
+                        controller.registrationNoController.text)
+                    .trim();
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final stackVertically = constraints.maxWidth < 420;
+                    final title = Text(
+                      'Online Participant login',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: _Palette.leaf,
+                            letterSpacing: 0.2,
+                          ),
+                    );
+                    final identity = fromQr
+                        ? Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: stackVertically
+                                ? WrapAlignment.start
+                                : WrapAlignment.end,
+                            children: [
+                              if (loadingPreview)
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: _Palette.leaf,
+                                  ),
+                                )
+                              else ...[
+                                if (name.isNotEmpty)
+                                  _InfoChip(
+                                    icon: Icons.person_outline,
+                                    label: name,
+                                  ),
+                                if (participantNo.isNotEmpty)
+                                  _InfoChip(
+                                    icon: Icons.badge_outlined,
+                                    label: participantNo,
+                                  ),
+                              ],
+                            ],
+                          )
+                        : const SizedBox.shrink();
+
+                    if (stackVertically) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          title,
+                          if (fromQr) ...[
+                            const SizedBox(height: 10),
+                            identity,
+                          ],
+                        ],
+                      );
+                    }
+
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: title),
+                        if (fromQr) ...[
+                          const SizedBox(width: 12),
+                          Flexible(child: identity),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+                if (fromQr && previewError.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    previewError,
+                    style: const TextStyle(
+                      color: Color(0xFFB3261E),
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Text(
+                  fromQr
+                      ? 'Confirm your date of birth to continue. '
+                            'Only participants registered in an Online category can continue.'
+                      : 'Sign in with your Participant number and date of birth. '
+                            'Only participants registered in an Online category can continue.',
+                  style: const TextStyle(
+                    color: _Palette.muted,
+                    height: 1.4,
+                  ),
+                ),
+              ],
             );
           }),
           const SizedBox(height: 24),
@@ -175,17 +357,27 @@ class _LoginPanel extends StatelessWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const FormLabelWithHint(label: 'Participant ID'),
+                const _FormLabel(label: 'Participant number'),
                 TextFormField(
                   controller: controller.registrationNoController,
+                  style: const TextStyle(color: _Palette.text),
                   textInputAction: TextInputAction.next,
                   decoration: _inputDecoration('e.g. CGA001'),
+                  onChanged: (_) {
+                    controller.loginPreview.value = null;
+                    controller.loginPreviewError.value = '';
+                    controller.toppers.value = null;
+                    controller.toppersError.value = '';
+                  },
+                  onFieldSubmitted: (value) {
+                    controller.loadLoginPreview(value);
+                  },
                 ),
                 const SizedBox(height: 16),
               ],
             );
           }),
-          const FormLabelWithHint(label: 'Date of birth'),
+          const _FormLabel(label: 'Date of birth'),
           Obx(() {
             final dob = controller.dateOfBirth.value;
             return InkWell(
@@ -197,7 +389,7 @@ class _LoginPanel extends StatelessWidget {
                   lastDate: DateTime.now(),
                 );
                 if (picked != null) {
-                  controller.dateOfBirth.value = picked;
+                  await controller.setDateOfBirth(picked);
                 }
               },
               child: InputDecorator(
@@ -208,8 +400,8 @@ class _LoginPanel extends StatelessWidget {
                       : DateFormat('dd MMM yyyy').format(dob),
                   style: TextStyle(
                     color: dob == null
-                        ? AppColors.textMuted
-                        : AppColors.textPrimary,
+                        ? _Palette.muted
+                        : _Palette.text,
                   ),
                 ),
               ),
@@ -223,6 +415,11 @@ class _LoginPanel extends StatelessWidget {
               onPressedAsync: controller.isLoading.value
                   ? null
                   : () async {
+                      if (!controller.loginFromQr.value) {
+                        await controller.loadLoginPreview(
+                          controller.registrationNoController.text,
+                        );
+                      }
                       await controller.login();
                     },
             ),
@@ -230,392 +427,6 @@ class _LoginPanel extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _UploadPanel extends StatelessWidget {
-  final ParticipantVideoController controller;
-  final bool isMobile;
-
-  const _UploadPanel({required this.controller, required this.isMobile});
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      final session = controller.session.value;
-      if (session == null) return const SizedBox.shrink();
-      final started = controller.hasStarted;
-      final selectedDate = controller.selectedDate.value;
-      final selectedEntry = controller.selectedEntry;
-      final mode = controller.activeMode;
-      final hasUrl = selectedEntry?.hasUrl == true;
-      final showFile = controller.useFileUpload.value;
-
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _Card(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (isMobile) ...[
-                  Text(
-                    started ? 'Daily log' : 'Start your daily log',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.primaryColor,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Wrap(
-                      spacing: 4,
-                      runSpacing: 0,
-                      alignment: WrapAlignment.end,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TextButton(
-                          onPressed: controller.logout,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: const Text('Switch participant'),
-                        ),
-                        TextButton.icon(
-                          onPressed: controller.isOpeningFeedback.value
-                              ? null
-                              : controller.openFeedbackDialog,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: controller.isOpeningFeedback.value
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.rate_review_outlined,
-                                  size: 18,
-                                ),
-                          label: const Text('Feedback'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ] else
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          started
-                              ? 'Daily log'
-                              : 'Start your daily log',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.primaryColor,
-                              ),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: controller.logout,
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: const Text('Switch participant'),
-                      ),
-                      TextButton.icon(
-                        onPressed: controller.isOpeningFeedback.value
-                            ? null
-                            : controller.openFeedbackDialog,
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: controller.isOpeningFeedback.value
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                Icons.rate_review_outlined,
-                                size: 18,
-                              ),
-                        label: const Text('Feedback'),
-                      ),
-                    ],
-                  ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if ((session.participantName ?? '').trim().isNotEmpty)
-                      _InfoChip(
-                        icon: Icons.person_outline,
-                        label: session.participantName!,
-                      ),
-                    if ((session.registrationNo ?? '').trim().isNotEmpty)
-                      _InfoChip(
-                        icon: Icons.badge_outlined,
-                        label: session.registrationNo!,
-                      ),
-                    if ((session.categoryName ?? '').trim().isNotEmpty)
-                      _InfoChip(
-                        icon: Icons.category_outlined,
-                        label: session.categoryName!,
-                      ),
-                  ],
-                ),
-                if ((session.competitionName ?? '').trim().isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    session.competitionName!,
-                    style: TextStyle(color: AppColors.textMuted, height: 1.4),
-                  ),
-                ],
-                if (controller.canDownloadCertificate ||
-                    controller.certificatePendingMessage.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  if (controller.canDownloadCertificate)
-                    PrimaryButton(
-                      text: 'Download e-certificate',
-                      icon: Icons.workspace_premium_outlined,
-                      isLoading: controller.isDownloadingCertificate.value,
-                      onPressed: controller.isDownloadingCertificate.value
-                          ? null
-                          : controller.downloadECertificate,
-                    )
-                  else
-                    Text(
-                      controller.certificatePendingMessage,
-                      style: TextStyle(
-                        color: AppColors.textMuted,
-                        height: 1.4,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (controller.successMessage.value.isNotEmpty)
-            _Banner(
-              color: const Color(0xFFECFDF3),
-              border: const Color(0xFF86EFAC),
-              icon: Icons.check_circle_outline,
-              iconColor: const Color(0xFF15803D),
-              text: controller.successMessage.value,
-              textColor: const Color(0xFF166534),
-            ),
-          if (controller.errorMessage.value.isNotEmpty) ...[
-            if (controller.successMessage.value.isNotEmpty)
-              const SizedBox(height: 10),
-            _Banner(
-              color: const Color(0xFFFEF2F2),
-              border: const Color(0xFFFECACA),
-              icon: Icons.error_outline,
-              iconColor: const Color(0xFFDC2626),
-              text: controller.errorMessage.value,
-              textColor: const Color(0xFFB91C1C),
-            ),
-          ],
-          const SizedBox(height: 16),
-          if (!started)
-            _Card(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Tap Start to open your calendar.',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'The calendar begins on the day you tap Start. Then choose Count or Video for the first date; later dates use the same option.',
-                    style: TextStyle(color: AppColors.textMuted, height: 1.4),
-                  ),
-                  const SizedBox(height: 20),
-                  PrimaryButton(
-                    text: 'Start',
-                    icon: Icons.play_arrow_rounded,
-                    isLoading: controller.isStarting.value,
-                    onPressed: controller.isStarting.value
-                        ? null
-                        : () {
-                            controller.startDailyLog();
-                          },
-                  ),
-                ],
-              ),
-            )
-          else ...[
-            _Card(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Calendar starts ${DateFormat('dd MMM yyyy').format(controller.startedOn!)}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    mode == ParticipantVideoController.modeCount
-                        ? 'Count is selected for all dates.'
-                        : mode == ParticipantVideoController.modeVideo
-                        ? 'Video is selected for all dates.'
-                        : controller.session.value?.hasConfiguredType == true
-                        ? 'This category is already set to Count or Video.'
-                        : 'Choose Count or Video on the start date. Later dates use the same option.',
-                    style: TextStyle(color: AppColors.textMuted, height: 1.4),
-                  ),
-                  if (controller.configuredDurationDays != null &&
-                      controller.durationEndsOn != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      controller.configuredDurationDays == 1
-                          ? 'You can log count for 1 day only (${DateFormat('dd MMM yyyy').format(controller.durationEndsOn!)}).'
-                          : 'You can log count for ${controller.configuredDurationDays} days, until ${DateFormat('dd MMM yyyy').format(controller.durationEndsOn!)}.',
-                      style: TextStyle(color: AppColors.textMuted, height: 1.4),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  _DailyCalendar(controller: controller),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Highlighted dates are saved. Count dates show the number; video or URL dates show an icon.',
-                    style: TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 12,
-                      height: 1.35,
-                    ),
-                  ),
-                  if (controller.canDownloadCertificate) ...[
-                    const SizedBox(height: 16),
-                    PrimaryButton(
-                      text: 'Download e-certificate',
-                      icon: Icons.workspace_premium_outlined,
-                      isLoading: controller.isDownloadingCertificate.value,
-                      onPressed: controller.isDownloadingCertificate.value
-                          ? null
-                          : controller.downloadECertificate,
-                    ),
-                  ] else if (controller.certificatePendingMessage.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      controller.certificatePendingMessage,
-                      style: TextStyle(
-                        color: AppColors.textMuted,
-                        height: 1.4,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (selectedDate != null) ...[
-              const SizedBox(height: 16),
-              if (controller.canChangeMode && mode != null)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: controller.resetChosenMode,
-                    child: const Text('Change Count / Video'),
-                  ),
-                ),
-              if (controller.showSavedEntryBanner && selectedEntry != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _Banner(
-                    color: const Color(0xFFEFF6FF),
-                    border: const Color(0xFFBFDBFE),
-                    icon: selectedEntry.isCount
-                        ? Icons.numbers
-                        : Icons.videocam_outlined,
-                    iconColor: AppTheme.primaryColor,
-                    text: selectedEntry.isCount
-                        ? 'Saved count: ${selectedEntry.countValue ?? 0}'
-                        : hasUrl
-                        ? 'Saved URL: ${selectedEntry.videoUrl ?? ''}'
-                        : 'Uploaded file: ${selectedEntry.originalFileName ?? 'video'}'
-                            '${selectedEntry.resolution != null ? ' (${selectedEntry.resolution})' : ''}',
-                    textColor: AppColors.textSecondary,
-                  ),
-                ),
-              if (mode == null && controller.isStartDateSelected)
-                _Card(
-                  child: _CountOrVideoChoice(controller: controller),
-                )
-              else if (mode == null)
-                _Card(
-                  child: Text(
-                    'Choose Count or Video on ${DateFormat('dd MMM yyyy').format(controller.startedOn!)} first.',
-                    style: TextStyle(color: AppColors.textMuted, height: 1.4),
-                  ),
-                )
-              else if (mode == ParticipantVideoController.modeCount)
-                _Card(
-                  child: _CountForm(
-                    controller: controller,
-                    selectedDate: selectedDate,
-                  ),
-                )
-              else
-                _Card(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Video for ${DateFormat('dd MMM yyyy').format(selectedDate)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      _ModeToggle(
-                        useFileUpload: showFile,
-                        isMobile: isMobile,
-                        onSelectUrl: controller.showUrlOption,
-                        onSelectFile: controller.showFileOption,
-                      ),
-                      const SizedBox(height: 20),
-                      if (showFile)
-                        _FileForm(controller: controller)
-                      else
-                        _UrlForm(
-                          controller: controller,
-                          hasSavedUrl: hasUrl,
-                        ),
-                    ],
-                  ),
-                ),
-            ],
-          ],
-        ],
-      );
-    });
   }
 }
 
@@ -634,12 +445,16 @@ class _CountOrVideoChoice extends StatelessWidget {
           date == null
               ? 'Choose Count or Video'
               : 'Choose for the start date (${DateFormat('dd MMM yyyy').format(date)})',
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          style: const TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: 16,
+            color: _Palette.text,
+          ),
         ),
         const SizedBox(height: 6),
-        Text(
+        const Text(
           'This choice will be used for all later dates.',
-          style: TextStyle(color: AppColors.textMuted, height: 1.4),
+          style: TextStyle(color: _Palette.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
         Row(
@@ -680,22 +495,28 @@ class _ChoiceButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppTheme.primaryColor.withValues(alpha: 0.06),
+      color: _Palette.leaf.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-        child: Padding(
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: _Palette.leaf.withValues(alpha: 0.4),
+            ),
+          ),
           padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 12),
           child: Column(
             children: [
-              Icon(icon, color: AppTheme.primaryColor, size: 28),
+              Icon(icon, color: _Palette.leaf, size: 28),
               const SizedBox(height: 8),
               Text(
                 label,
                 style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.primaryColor,
+                  fontWeight: FontWeight.w600,
+                  color: _Palette.leaf,
                 ),
               ),
             ],
@@ -710,10 +531,7 @@ class _CountForm extends StatelessWidget {
   final ParticipantVideoController controller;
   final DateTime selectedDate;
 
-  const _CountForm({
-    required this.controller,
-    required this.selectedDate,
-  });
+  const _CountForm({required this.controller, required this.selectedDate});
 
   @override
   Widget build(BuildContext context) {
@@ -722,17 +540,22 @@ class _CountForm extends StatelessWidget {
       children: [
         Text(
           'Count for ${DateFormat('dd MMM yyyy').format(selectedDate)}',
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          style: const TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: 16,
+            color: _Palette.text,
+          ),
         ),
         const SizedBox(height: 6),
-        Text(
+        const Text(
           'Enter the count for this date.',
-          style: TextStyle(color: AppColors.textMuted, height: 1.4),
+          style: TextStyle(color: _Palette.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
-        const FormLabelWithHint(label: 'Count'),
+        const _FormLabel(label: 'Count'),
         TextFormField(
           controller: controller.countController,
+          style: const TextStyle(color: _Palette.text),
           keyboardType: TextInputType.number,
           decoration: _inputDecoration('e.g. 12'),
         ),
@@ -746,8 +569,11 @@ class _CountForm extends StatelessWidget {
             isLoading: controller.isSavingCount.value,
             onPressed: controller.isSavingCount.value
                 ? null
-                : () {
-                    controller.saveCount();
+                : () async {
+                    final saved = await controller.saveCount();
+                    if (saved && context.mounted) {
+                      Navigator.of(context).pop();
+                    }
                   },
           ),
         ),
@@ -756,215 +582,244 @@ class _CountForm extends StatelessWidget {
   }
 }
 
-class _DailyCalendar extends StatelessWidget {
-  final ParticipantVideoController controller;
+Future<void> _openDateLogDialog(
+  BuildContext context, {
+  required ParticipantVideoController controller,
+  required DateTime date,
+  required bool isMobile,
+}) async {
+  controller.selectDate(date);
+  // File upload needs Drive; default participants to URL paste when Drive is down.
+  if (controller.activeMode == ParticipantVideoController.modeVideo &&
+      !controller.canUploadFile) {
+    controller.preferUrlWhenFileUploadBlocked();
+  }
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (context) =>
+        _DateLogDialog(controller: controller, isMobile: isMobile),
+  );
+  controller.clearSelectedDate();
+}
 
-  const _DailyCalendar({required this.controller});
+class _DateLogDialog extends StatelessWidget {
+  final ParticipantVideoController controller;
+  final bool isMobile;
+
+  const _DateLogDialog({required this.controller, required this.isMobile});
 
   @override
   Widget build(BuildContext context) {
-    final month = controller.calendarMonth.value ??
-        DateTime(controller.today.year, controller.today.month, 1);
-    final start = controller.startedOn!;
-    final today = controller.today;
-    final selected = controller.selectedDate.value;
-    final canPrev = DateTime(month.year, month.month, 1)
-        .isAfter(DateTime(start.year, start.month, 1));
-    final canNext = DateTime(month.year, month.month, 1)
-        .isBefore(DateTime(today.year, today.month, 1));
-    final firstWeekday = DateTime(month.year, month.month, 1).weekday % 7;
-    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
-    final rowCount = ((firstWeekday + daysInMonth + 6) ~/ 7);
-    const labels = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+    return Dialog(
+      backgroundColor: _Palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: _Palette.leaf.withValues(alpha: 0.4),
+        ),
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 640),
+        child: Obx(() {
+          final selectedDate = controller.selectedDate.value;
+          final selectedEntry = controller.selectedEntry;
+          final mode = controller.activeMode;
+          final hasUrl = selectedEntry?.hasUrl == true;
+          final showFile = controller.useFileUpload.value;
+          final error = controller.errorMessage.value;
+          final success = controller.successMessage.value;
 
-    return Column(
-      children: [
-        Row(
-          children: [
-            IconButton(
-              onPressed: canPrev ? () => controller.changeMonth(-1) : null,
-              icon: const Icon(Icons.chevron_left),
-            ),
-            Expanded(
-              child: Text(
-                DateFormat('MMMM yyyy').format(month),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
-                ),
-              ),
-            ),
-            IconButton(
-              onPressed: canNext ? () => controller.changeMonth(1) : null,
-              icon: const Icon(Icons.chevron_right),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            for (final label in labels)
-              Expanded(
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        for (var row = 0; row < rowCount; row++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              children: [
-                for (var col = 0; col < 7; col++)
-                  Expanded(
-                    child: _CalendarDayCell(
-                      controller: controller,
-                      date: _cellDate(
-                        year: month.year,
-                        month: month.month,
-                        firstWeekday: firstWeekday,
-                        daysInMonth: daysInMonth,
-                        row: row,
-                        col: col,
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        selectedDate == null
+                            ? 'Daily log'
+                            : DateFormat('dd MMM yyyy').format(selectedDate),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 18,
+                          color: _Palette.text,
+                        ),
                       ),
-                      selected: selected,
                     ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.of(context).pop(),
+                      color: _Palette.muted,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (success.isNotEmpty) ...[
+                        _Banner(
+                          color: const Color(0xFFE4F2E6),
+                          border: _Palette.leaf.withValues(alpha: 0.55),
+                          icon: Icons.check_circle_outline,
+                          iconColor: _Palette.leaf,
+                          text: success,
+                          textColor: _Palette.text,
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (error.isNotEmpty) ...[
+                        _Banner(
+                          color: const Color(0xFFFDEDEB),
+                          border: const Color(0xFFF0B8B2),
+                          icon: Icons.error_outline,
+                          iconColor: const Color(0xFFB3261E),
+                          text: error,
+                          textColor: const Color(0xFF7A1B15),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (controller.canChangeMode && mode != null)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: controller.resetChosenMode,
+                            style: TextButton.styleFrom(
+                              foregroundColor: _Palette.leaf,
+                            ),
+                            child: const Text('Change Count / Video'),
+                          ),
+                        ),
+                      if (controller.showSavedEntryBanner &&
+                          selectedEntry != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _Banner(
+                            color: const Color(0xFFF4F7F4),
+                            border: _Palette.leaf.withValues(alpha: 0.45),
+                            icon: selectedEntry.isCount
+                                ? Icons.numbers
+                                : Icons.videocam_outlined,
+                            iconColor: _Palette.leaf,
+                            text: selectedEntry.isCount
+                                ? 'Saved count: ${selectedEntry.countValue ?? 0}'
+                                : hasUrl
+                                ? 'Saved URL: ${selectedEntry.videoUrl ?? ''}'
+                                : 'Uploaded file: ${selectedEntry.originalFileName ?? 'video'}'
+                                      '${selectedEntry.resolution != null ? ' (${selectedEntry.resolution})' : ''}',
+                            textColor: _Palette.text,
+                          ),
+                        ),
+                      if (controller.showSavedEntryBanner &&
+                          selectedEntry != null &&
+                          !selectedEntry.isCount &&
+                          !hasUrl &&
+                          selectedEntry.hasFile)
+                        _SavedVideoActions(
+                          controller: controller,
+                          entry: selectedEntry,
+                        ),
+                      if (mode == null && controller.isStartDateSelected)
+                        _CountOrVideoChoice(controller: controller)
+                      else if (mode == null)
+                        Text(
+                          'Choose Count or Video on ${DateFormat('dd MMM yyyy').format(controller.startedOn!)} first.',
+                          style: const TextStyle(
+                            color: _Palette.muted,
+                            height: 1.4,
+                          ),
+                        )
+                      else if (mode == ParticipantVideoController.modeCount &&
+                          selectedDate != null)
+                        _CountForm(
+                          controller: controller,
+                          selectedDate: selectedDate,
+                        )
+                      else
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              selectedDate == null
+                                  ? 'Video'
+                                  : 'Video for ${DateFormat('dd MMM yyyy').format(selectedDate)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                                color: _Palette.text,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            _VideoUploadRuleBanner(controller: controller),
+                            if (!controller.videoUploadLimitReached) ...[
+                              const SizedBox(height: 16),
+                              _ModeToggle(
+                                useFileUpload: showFile,
+                                isMobile: isMobile,
+                                onSelectUrl: controller.showUrlOption,
+                                onSelectFile: controller.showFileOption,
+                              ),
+                              const SizedBox(height: 20),
+                              if (showFile)
+                                _FileForm(controller: controller)
+                              else
+                                _UrlForm(
+                                  controller: controller,
+                                  hasSavedUrl: hasUrl,
+                                ),
+                            ],
+                          ],
+                        ),
+                    ],
                   ),
-              ],
-            ),
-          ),
-      ],
+                ),
+              ),
+            ],
+          );
+        }),
+      ),
     );
-  }
-
-  DateTime? _cellDate({
-    required int year,
-    required int month,
-    required int firstWeekday,
-    required int daysInMonth,
-    required int row,
-    required int col,
-  }) {
-    final day = row * 7 + col - firstWeekday + 1;
-    if (day < 1 || day > daysInMonth) return null;
-    return DateTime(year, month, day);
   }
 }
 
-class _CalendarDayCell extends StatelessWidget {
+/// Daily / Single video rule for the participant; turns into a warning once the
+/// Single-video upload limit is used up.
+class _VideoUploadRuleBanner extends StatelessWidget {
   final ParticipantVideoController controller;
-  final DateTime? date;
-  final DateTime? selected;
 
-  const _CalendarDayCell({
-    required this.controller,
-    required this.date,
-    required this.selected,
-  });
+  const _VideoUploadRuleBanner({required this.controller});
 
   @override
   Widget build(BuildContext context) {
-    final day = date;
-    if (day == null) {
-      return const SizedBox(height: 52);
+    final message = controller.videoUploadRuleMessage;
+    if (message.isEmpty) return const SizedBox.shrink();
+    if (controller.videoUploadLimitReached) {
+      return _Banner(
+        color: const Color(0xFFFFF3D9),
+        border: const Color(0xFFB87800),
+        icon: Icons.block_outlined,
+        iconColor: const Color(0xFFB87800),
+        text: message,
+        textColor: const Color(0xFF6B4700),
+      );
     }
-    final selectable = controller.isSelectableDate(day);
-    final expired = controller.isDurationExpiredDate(day);
-    final entry = controller.session.value?.entryFor(day);
-    final submitted = entry?.hasSubmission == true;
-    final isSelected = selected != null &&
-        selected!.year == day.year &&
-        selected!.month == day.month &&
-        selected!.day == day.day;
-    final isToday = controller.today.year == day.year &&
-        controller.today.month == day.month &&
-        controller.today.day == day.day;
-
-    Color? background;
-    Color border = Colors.transparent;
-    Color textColor = selectable ? AppColors.textPrimary : AppColors.textDisabled;
-    if (submitted && !expired) {
-      background = AppTheme.primaryColor.withValues(alpha: 0.16);
-      textColor = AppTheme.primaryColor;
-    }
-    if (isSelected) {
-      border = AppTheme.primaryColor;
-      background ??= AppTheme.primaryColor.withValues(alpha: 0.08);
-    } else if (isToday && selectable) {
-      border = AppTheme.primaryColor.withValues(alpha: 0.45);
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Material(
-        color: background ?? Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          onTap: selectable
-              ? () {
-                  if (expired) {
-                    AppDialog.show(
-                      context,
-                      title: 'Continue your challenge',
-                      message:
-                          'You\'ve completed the days set for this challenge.\n\n'
-                          'Renew to keep going and log your count for more days.',
-                      confirmText: 'Got it',
-                    );
-                    return;
-                  }
-                  controller.selectDate(day);
-                }
-              : null,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            height: 52,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: border, width: isSelected ? 2 : 1),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '${day.day}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: textColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                if (entry?.isCount == true)
-                  Text(
-                    '${entry!.countValue ?? 0}',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.primaryColor,
-                    ),
-                  )
-                else if (entry?.hasUrl == true || entry?.hasFile == true)
-                  Icon(
-                    entry?.hasUrl == true ? Icons.link : Icons.videocam,
-                    size: 12,
-                    color: AppTheme.primaryColor,
-                  )
-                else
-                  const SizedBox(height: 12),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return _Banner(
+      color: const Color(0xFFF4F7F4),
+      border: _Palette.leaf.withValues(alpha: 0.45),
+      icon: controller.isSingleVideo
+          ? Icons.video_file_outlined
+          : Icons.calendar_month_outlined,
+      iconColor: _Palette.leaf,
+      text: message,
+      textColor: _Palette.text,
     );
   }
 }
@@ -987,8 +842,9 @@ class _ModeToggle extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F6),
+        color: const Color(0xFFF4F7F4),
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _Palette.line),
       ),
       child: Row(
         children: [
@@ -1031,7 +887,7 @@ class _ModeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected ? Colors.white : Colors.transparent,
+      color: selected ? _Palette.surface : Colors.transparent,
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         onTap: onTap,
@@ -1044,7 +900,7 @@ class _ModeButton extends StatelessWidget {
               Icon(
                 icon,
                 size: 18,
-                color: selected ? AppTheme.primaryColor : AppColors.textMuted,
+                color: selected ? _Palette.leaf : _Palette.muted,
               ),
               const SizedBox(width: 8),
               Flexible(
@@ -1054,8 +910,8 @@ class _ModeButton extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     color: selected
-                        ? AppTheme.primaryColor
-                        : AppColors.textMuted,
+                        ? _Palette.leaf
+                        : _Palette.muted,
                   ),
                 ),
               ),
@@ -1071,9 +927,13 @@ class _UrlForm extends StatelessWidget {
   final ParticipantVideoController controller;
   final bool hasSavedUrl;
 
+  /// Inline use (no dialog to close). When null, saves and pops the dialog.
+  final Future<bool> Function()? onSubmit;
+
   const _UrlForm({
     required this.controller,
     required this.hasSavedUrl,
+    this.onSubmit,
   });
 
   @override
@@ -1083,16 +943,21 @@ class _UrlForm extends StatelessWidget {
       children: [
         const Text(
           'Paste a video link',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: 16,
+            color: _Palette.text,
+          ),
         ),
         const SizedBox(height: 6),
-        Text(
+        const Text(
           'YouTube, Google Drive, Vimeo, or any public video URL.',
-          style: TextStyle(color: AppColors.textMuted, height: 1.4),
+          style: TextStyle(color: _Palette.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
         TextFormField(
           controller: controller.videoUrlController,
+          style: const TextStyle(color: _Palette.text),
           decoration: _inputDecoration('https://...'),
         ),
         const SizedBox(height: 14),
@@ -1100,11 +965,20 @@ class _UrlForm extends StatelessWidget {
           () => PrimaryButton(
             text: hasSavedUrl ? 'Update URL' : 'Save URL',
             icon: Icons.link,
-            isLoading: controller.isSavingUrl.value,
-            onPressed: controller.isSavingUrl.value
+            isLoading:
+                controller.isSavingUrl.value || controller.isStarting.value,
+            onPressed:
+                controller.isSavingUrl.value || controller.isStarting.value
                 ? null
-                : () {
-                    controller.saveUrl();
+                : () async {
+                    if (onSubmit != null) {
+                      await onSubmit!();
+                      return;
+                    }
+                    final saved = await controller.saveUrl();
+                    if (saved && context.mounted) {
+                      Navigator.of(context).pop();
+                    }
                   },
           ),
         ),
@@ -1116,185 +990,294 @@ class _UrlForm extends StatelessWidget {
 class _FileForm extends StatelessWidget {
   final ParticipantVideoController controller;
 
-  const _FileForm({required this.controller});
+  /// Inline use (no dialog to close). When null, uploads and pops the dialog.
+  final Future<bool> Function()? onSubmit;
+
+  const _FileForm({required this.controller, this.onSubmit});
 
   @override
   Widget build(BuildContext context) {
-    final blockedReason = controller.uploadBlockedReason;
-    final canUpload = blockedReason.isEmpty;
+    return Obx(() {
+      final blockedReason = controller.uploadBlockedReason;
+      final canUpload = blockedReason.isEmpty;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          'Upload an MP4 file',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '720p or 1080p MP4 only. Maximum 500 MB.',
-          style: TextStyle(color: AppColors.textMuted, height: 1.4),
-        ),
-        if (!canUpload) ...[
-          const SizedBox(height: 16),
-          _Banner(
-            color: const Color(0xFFFFFBEB),
-            border: const Color(0xFFFDE68A),
-            icon: Icons.info_outline,
-            iconColor: const Color(0xFFB45309),
-            text: blockedReason,
-            textColor: const Color(0xFF92400E),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Upload an MP4 file',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 16,
+              color: _Palette.text,
+            ),
           ),
-        ],
-        const SizedBox(height: 16),
-        Opacity(
-          opacity: canUpload ? 1 : 0.55,
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: (controller.isUploading.value || !canUpload)
-                  ? null
-                  : () {
-                      controller.pickVideo();
-                    },
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  vertical: 36,
-                  horizontal: 16,
-                ),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryColor.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.45),
-                    width: 1.5,
+          const SizedBox(height: 6),
+          const Text(
+            '720p or 1080p MP4 only. Maximum 500 MB.',
+            style: TextStyle(color: _Palette.muted, height: 1.4),
+          ),
+          if (!canUpload) ...[
+            const SizedBox(height: 16),
+            _Banner(
+              color: const Color(0xFFFFF3D9),
+              border: const Color(0xFFB87800),
+              icon: Icons.info_outline,
+              iconColor: const Color(0xFFB87800),
+              text: blockedReason,
+              textColor: const Color(0xFF6B4700),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Opacity(
+            opacity: controller.isUploading.value ? 0.7 : 1,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: controller.isUploading.value
+                    ? null
+                    : () async {
+                        if (!canUpload) {
+                          controller.preferUrlWhenFileUploadBlocked();
+                          return;
+                        }
+                        await controller.pickVideo();
+                      },
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 36,
+                    horizontal: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _Palette.leaf.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _Palette.leaf.withValues(alpha: 0.45),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(
+                        canUpload
+                            ? Icons.cloud_upload_outlined
+                            : Icons.link_rounded,
+                        size: 48,
+                        color: _Palette.leaf,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        controller.isUploading.value
+                            ? 'Uploading video...'
+                            : !canUpload
+                            ? 'Tap to paste a video URL instead'
+                            : controller.pickedFileBytes.value != null
+                            ? 'Tap to choose a different MP4'
+                            : 'Tap to choose MP4 file',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: _Palette.leaf,
+                        ),
+                      ),
+                      if (controller.pickedFileName.value.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          controller.pickedFileName.value,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: _Palette.muted),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.cloud_upload_outlined,
-                      size: 48,
-                      color: AppTheme.primaryColor,
+              ),
+            ),
+          ),
+          if (!canUpload) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: controller.preferUrlWhenFileUploadBlocked,
+              icon: const Icon(Icons.link),
+              label: const Text('Use Paste video URL'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _Palette.leaf,
+                side: BorderSide(
+                  color: _Palette.leaf.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+          ],
+          if (controller.pickedFileBytes.value != null) ...[
+            const SizedBox(height: 14),
+            PrimaryButton(
+              text: controller.isSavingToDrive.value
+                  ? 'Saving to Drive...'
+                  : controller.isUploading.value
+                  ? 'Uploading...'
+                  : 'Upload Video',
+              icon: Icons.cloud_upload_rounded,
+              isLoading:
+                  controller.isUploading.value || controller.isStarting.value,
+              onPressed:
+                  controller.isUploading.value || controller.isStarting.value
+                  ? null
+                  : () async {
+                      if (onSubmit != null) {
+                        await onSubmit!();
+                        return;
+                      }
+                      final saved = await controller.uploadSelectedVideo();
+                      if (saved && context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+            ),
+          ],
+          if (controller.isUploading.value) ...[
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                if (controller.isSavingToDrive.value) ...[
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: _Palette.leaf,
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      controller.isUploading.value
-                          ? 'Uploading video...'
-                          : controller.pickedFileBytes.value != null
-                          ? 'Tap to choose a different MP4'
-                          : 'Tap to choose MP4 file',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryColor,
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Text(
+                    controller.isSavingToDrive.value
+                        ? 'Saving to Google Drive...'
+                        : 'Uploading video...',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (!controller.isSavingToDrive.value)
+                  Text(
+                    '${(controller.uploadProgress.value * 100).round()}%',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: _Palette.leaf,
                     ),
-                    if (controller.pickedFileName.value.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        controller.pickedFileName.value,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textMuted),
-                      ),
-                    ],
-                  ],
-                ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                // Indeterminate (animated) while waiting for Drive confirmation.
+                value: controller.isSavingToDrive.value
+                    ? null
+                    : controller.uploadProgress.value,
+                minHeight: 10,
+                backgroundColor: const Color(0xFFE3EAE4),
+                color: _Palette.leaf,
               ),
             ),
-          ),
-        ),
-        if (controller.pickedFileBytes.value != null) ...[
-          const SizedBox(height: 14),
-          PrimaryButton(
-            text: 'Upload Video',
-            icon: Icons.cloud_upload_rounded,
-            isLoading: false,
-            onPressed: controller.isUploading.value
-                ? null
-                : () {
-                    controller.uploadSelectedVideo();
-                  },
-          ),
+            const SizedBox(height: 8),
+            Text(
+              controller.isSavingToDrive.value
+                  ? 'Upload complete. Checking video quality and saving to Google Drive. '
+                    'This can take up to a minute for large files — please keep this page open.'
+                  : 'Do not close this page while the video is uploading.',
+              style: const TextStyle(
+                color: _Palette.muted,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ],
         ],
-        if (controller.isUploading.value) ...[
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  controller.isSavingToDrive.value
-                      ? 'Saving to Google Drive...'
-                      : 'Uploading video...',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-              Text(
-                '${(controller.uploadProgress.value * 100).round()}%',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.primaryColor,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: controller.uploadProgress.value,
-              minHeight: 10,
-              backgroundColor: const Color(0xFFE5E7EB),
-              color: AppTheme.primaryColor,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            controller.isSavingToDrive.value
-                ? 'Upload complete. Please wait while Google Drive confirms the file.'
-                : 'Do not close this page while the video is uploading.',
-            style: TextStyle(
-              color: AppColors.textMuted,
-              fontSize: 12,
-              height: 1.35,
-            ),
-          ),
-        ],
-      ],
-    );
+      );
+    });
   }
 }
 
-class _InfoChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
+/// Preview / Download buttons for a video already saved to Google Drive.
+class _SavedVideoActions extends StatelessWidget {
+  final ParticipantVideoController controller;
+  final ParticipantVideoModel entry;
 
-  const _InfoChip({required this.icon, required this.label});
+  const _SavedVideoActions({required this.controller, required this.entry});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F6),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 16, color: AppColors.textSecondary),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: AppColors.textSecondary,
+    return Obx(() {
+      final loading = controller.isLoadingSavedVideo.value;
+      final action = controller.savedVideoAction.value;
+      final busy = loading || controller.isUploading.value;
+
+      Widget button({
+        required String label,
+        required IconData icon,
+        required bool active,
+        required VoidCallback onPressed,
+      }) {
+        return OutlinedButton.icon(
+          onPressed: busy ? null : onPressed,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: _Palette.leaf,
+            disabledForegroundColor: _Palette.leaf.withValues(
+              alpha: 0.5,
+            ),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            side: BorderSide(
+              color: _Palette.leaf.withValues(alpha: 0.55),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
             ),
           ),
-        ],
-      ),
-    );
+          icon: active
+              ? SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _Palette.leaf,
+                  ),
+                )
+              : Icon(icon, size: 20),
+          label: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        );
+      }
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Row(
+          children: [
+            Expanded(
+              child: button(
+                label: 'Preview',
+                icon: Icons.play_circle_outline,
+                active: loading && action == 'preview',
+                onPressed: () => _previewSavedVideo(context, controller, entry),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: button(
+                label: 'Download',
+                icon: Icons.download_rounded,
+                active: loading && action == 'download',
+                onPressed: () => controller.downloadSavedVideo(entry),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
   }
 }
 
@@ -1330,9 +1313,60 @@ class _Banner extends StatelessWidget {
           Icon(icon, color: iconColor, size: 20),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              text,
-              style: TextStyle(color: textColor, height: 1.4),
+            child: Text(text, style: TextStyle(color: textColor, height: 1.4)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// White surface. [padding] is tighter on phones.
+class _Panel extends StatelessWidget {
+  final Widget child;
+
+  const _Panel({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < HomeLayout.mobile;
+    return Container(
+      padding: EdgeInsets.all(compact ? 16 : 24),
+      decoration: BoxDecoration(
+        color: _Palette.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _Palette.line),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _InfoChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE3EAE4),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _Palette.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: _Palette.leaf),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: _Palette.text,
             ),
           ),
         ],
@@ -1341,28 +1375,22 @@ class _Banner extends StatelessWidget {
   }
 }
 
-class _Card extends StatelessWidget {
-  final Widget child;
+class _FormLabel extends StatelessWidget {
+  final String label;
 
-  const _Card({required this.child});
+  const _FormLabel({required this.label});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontWeight: FontWeight.w600,
+          color: _Palette.muted,
+        ),
       ),
-      child: child,
     );
   }
 }
@@ -1370,17 +1398,18 @@ class _Card extends StatelessWidget {
 InputDecoration _inputDecoration(String hint) {
   return InputDecoration(
     hintText: hint,
+    hintStyle: const TextStyle(color: _Palette.muted),
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
-      borderSide: const BorderSide(color: AppColors.border),
+      borderSide: const BorderSide(color: _Palette.line),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide(color: AppTheme.primaryColor, width: 1.5),
+      borderSide: BorderSide(color: _Palette.leaf, width: 1.5),
     ),
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
     filled: true,
-    fillColor: Colors.white,
+    fillColor: const Color(0xFFF4F7F4),
   );
 }

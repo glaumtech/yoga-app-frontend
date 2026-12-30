@@ -8,6 +8,9 @@ String displayRoleName(String? typeName) {
     case 'ORG_ADMIN':
     case 'ORG ADMIN':
       return 'Organization Admin';
+    case 'APPLICATION_ADMIN':
+    case 'APPLICATION ADMIN':
+      return 'Application Admin';
     case 'SUB_ADMIN':
     case 'SUB ADMIN':
       return 'Sub Admin';
@@ -16,6 +19,9 @@ String displayRoleName(String? typeName) {
     case 'SPOT_REG_ADMIN':
     case 'SPOT REG ADMIN':
       return 'Spot Registration Admin';
+    case 'QUEUE_ADMIN':
+    case 'QUEUE ADMIN':
+      return 'Queue Admin';
     case 'VOLUNTEER':
     case 'VOLUNTEERS':
       return 'Volunteer';

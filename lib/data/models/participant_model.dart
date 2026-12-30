@@ -10,11 +10,14 @@ class ParticipantModel {
   final String address;
   final String yogaMasterName;
   final String yogaMasterContact;
+  /// Participant mobile without +91.
+  final String participantPhone;
   final String? photoUrl;
 
   /// Server storage path for bonafied certificate (e.g. certificates/abc.pdf).
   final String? bonafiedCertificate;
   final String? participantCode; // Participant code like 'MEM0006'
+  final int? queueNumber; // Set in jury queues run by Queue Admin
   final String? registrationNo; // Registration number like 'CGA001'
   final DateTime createdAt;
   final DateTime? updatedAt;
@@ -33,6 +36,9 @@ class ParticipantModel {
   /// True when the API currently allows e-certificate download for this registration.
   /// Count: last duration day. Video: competition result publish settings.
   final bool? certificateAvailable;
+  /// True when this registration is a prize winner and may download the
+  /// winner (prize) certificate now.
+  final bool winnerCertificateAvailable;
   /// INSTITUTIONAL or OPEN
   final String registrationCategory;
   /// ONLINE or OFFLINE for the registered category.
@@ -52,6 +58,8 @@ class ParticipantModel {
   final double? amount;
   final String? razorpayOrderId;
   final String? razorpayPaymentId;
+  /// Assigned after payment, for example PAYCBC002.
+  final String? paymentCode;
   final String? competitionName;
   final String? competitionAddress;
   final String? competitionEventDateDisplay;
@@ -71,9 +79,11 @@ class ParticipantModel {
     required this.address,
     required this.yogaMasterName,
     required this.yogaMasterContact,
+    this.participantPhone = '',
     this.photoUrl,
     this.bonafiedCertificate,
     this.participantCode,
+    this.queueNumber,
     this.registrationNo,
     DateTime? createdAt,
     this.updatedAt,
@@ -88,6 +98,7 @@ class ParticipantModel {
     this.isSpotRegistration = false,
     this.optForECertificate = false,
     this.certificateAvailable,
+    this.winnerCertificateAvailable = false,
     this.registrationCategory = 'INSTITUTIONAL',
     this.categoryMode,
     this.onlineLoginUrl,
@@ -103,6 +114,7 @@ class ParticipantModel {
     this.amount,
     this.razorpayOrderId,
     this.razorpayPaymentId,
+    this.paymentCode,
     this.competitionName,
     this.competitionAddress,
     this.competitionEventDateDisplay,
@@ -139,7 +151,7 @@ class ParticipantModel {
       category: (json['category'] ?? json['category'])?.toString() ?? '',
       standard: (json['standard'] ?? json['standard'])?.toString() ?? '',
       schoolName: (json['schoolName'] ?? json['school_name'])?.toString() ?? '',
-      address: (json['address'] ?? json['address'])?.toString() ?? '',
+      address: (json['postalAddress'] ?? json['address'])?.toString() ?? '',
       yogaMasterName: (json['yogaMasterName'] ??
               json['yoga_master_name'] ??
               json['yogaTeacherName'])
@@ -150,6 +162,10 @@ class ParticipantModel {
               json['yogaTeacherCell'])
           ?.toString() ??
           '',
+      participantPhone: (json['participantPhone'] ??
+              json['participant_phone'])
+          ?.toString() ??
+          '',
       photoUrl: (json['photoUrl'] ?? json['photo_url'] ?? json['photo'])
           ?.toString(),
       bonafiedCertificate:
@@ -157,6 +173,7 @@ class ParticipantModel {
                   json['bonafied_certificate'] ??
                   json['bonafideCertificate'])
               ?.toString(),
+      queueNumber: int.tryParse(json['queueNumber']?.toString() ?? ''),
       participantCode: (json['participantCode'] ?? json['participant_code'])
           ?.toString(),
       registrationNo:
@@ -223,6 +240,8 @@ class ParticipantModel {
           false,
       certificateAvailable: _parseBool(json['certificateAvailable']) ??
           _parseBool(json['certificate_available']),
+      winnerCertificateAvailable:
+          _parseBool(json['winnerCertificateAvailable']) ?? false,
       registrationCategory: () {
         final raw =
             (json['registrationCategory'] ?? json['registration_category'])
@@ -266,6 +285,7 @@ class ParticipantModel {
       razorpayPaymentId:
           (json['razorpayPaymentId'] ?? json['razorpay_payment_id'])
               ?.toString(),
+      paymentCode: (json['paymentCode'] ?? json['payment_code'])?.toString(),
       competitionName: json['competitionName']?.toString(),
       competitionAddress: json['competitionAddress']?.toString(),
       competitionEventDateDisplay:
@@ -329,11 +349,13 @@ class ParticipantModel {
       'address': address,
       'yogaMasterName': yogaMasterName,
       'yogaMasterContact': yogaMasterContact,
+      'participantPhone': participantPhone,
       if (photoUrl != null) 'photoUrl': photoUrl,
       if (bonafiedCertificate != null)
         'bonafiedCertificate': bonafiedCertificate,
       if (participantCode != null) 'participantCode': participantCode,
       if (registrationNo != null) 'registrationNo': registrationNo,
+      if (paymentCode != null) 'paymentCode': paymentCode,
       if (includeCreatedAt) 'createdAt': createdAt.toIso8601String(),
       if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
       if (juryScores != null) 'juryScores': juryScores,
@@ -346,6 +368,7 @@ class ParticipantModel {
       'optForECertificate': optForECertificate,
       if (certificateAvailable != null)
         'certificateAvailable': certificateAvailable,
+      'winnerCertificateAvailable': winnerCertificateAvailable,
       'registrationCategory': registrationCategory,
       if (categoryMode != null) 'categoryMode': categoryMode,
       if (onlineLoginUrl != null) 'onlineLoginUrl': onlineLoginUrl,
@@ -369,9 +392,11 @@ class ParticipantModel {
     String? address,
     String? yogaMasterName,
     String? yogaMasterContact,
+    String? participantPhone,
     String? photoUrl,
     String? bonafiedCertificate,
     String? participantCode,
+    int? queueNumber,
     String? registrationNo,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -386,6 +411,7 @@ class ParticipantModel {
     bool? isSpotRegistration,
     bool? optForECertificate,
     bool? certificateAvailable,
+    bool? winnerCertificateAvailable,
     String? registrationCategory,
     String? categoryMode,
     String? onlineLoginUrl,
@@ -398,6 +424,7 @@ class ParticipantModel {
     double? amount,
     String? razorpayOrderId,
     String? razorpayPaymentId,
+    String? paymentCode,
   }) {
     return ParticipantModel(
       id: id ?? this.id,
@@ -411,9 +438,11 @@ class ParticipantModel {
       address: address ?? this.address,
       yogaMasterName: yogaMasterName ?? this.yogaMasterName,
       yogaMasterContact: yogaMasterContact ?? this.yogaMasterContact,
+      participantPhone: participantPhone ?? this.participantPhone,
       photoUrl: photoUrl ?? this.photoUrl,
       bonafiedCertificate: bonafiedCertificate ?? this.bonafiedCertificate,
       participantCode: participantCode ?? this.participantCode,
+      queueNumber: queueNumber ?? this.queueNumber,
       registrationNo: registrationNo ?? this.registrationNo,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -428,6 +457,8 @@ class ParticipantModel {
       isSpotRegistration: isSpotRegistration ?? this.isSpotRegistration,
       optForECertificate: optForECertificate ?? this.optForECertificate,
       certificateAvailable: certificateAvailable ?? this.certificateAvailable,
+      winnerCertificateAvailable:
+          winnerCertificateAvailable ?? this.winnerCertificateAvailable,
       registrationCategory: registrationCategory ?? this.registrationCategory,
       categoryMode: categoryMode ?? this.categoryMode,
       onlineLoginUrl: onlineLoginUrl ?? this.onlineLoginUrl,
@@ -442,6 +473,7 @@ class ParticipantModel {
       amount: amount ?? this.amount,
       razorpayOrderId: razorpayOrderId ?? this.razorpayOrderId,
       razorpayPaymentId: razorpayPaymentId ?? this.razorpayPaymentId,
+      paymentCode: paymentCode ?? this.paymentCode,
     );
   }
 

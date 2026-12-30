@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/role_display_name.dart';
 import '../../data/models/user_management_model.dart';
 import '../controllers/user_management_controller.dart';
 import 'custom_loader.dart';
@@ -80,10 +81,12 @@ class _JuryLoginQrDialogState extends State<JuryLoginQrDialog> {
   Widget build(BuildContext context) {
     final displayName = widget.user.name.trim().isNotEmpty
         ? widget.user.name
-        : (widget.user.userName ?? 'Jury user');
+        : (widget.user.userName ?? 'User');
 
     return AlertDialog(
-      title: const Text('Jury Login QR'),
+      title: Text(
+        '${displayRoleName(widget.user.userTypeName ?? widget.user.type)} Login QR',
+      ),
       content: SizedBox(
         width: 320,
         child: Column(

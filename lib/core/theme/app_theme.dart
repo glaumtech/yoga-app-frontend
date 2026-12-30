@@ -307,6 +307,9 @@ class AppTheme {
           color: AppColors.textOnAccent,
         ),
       ),
+      // Scrollable tab bars start flush left (Material 3 default adds a
+      // 52px start offset that looks like a misaligned empty gap).
+      tabBarTheme: const TabBarThemeData(tabAlignment: TabAlignment.start),
       cardTheme: CardThemeData(
         elevation: 2,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -368,6 +371,9 @@ class AppTheme {
           color: Colors.white,
         ),
       ),
+      // Scrollable tab bars start flush left (Material 3 default adds a
+      // 52px start offset that looks like a misaligned empty gap).
+      tabBarTheme: const TabBarThemeData(tabAlignment: TabAlignment.start),
       cardTheme: CardThemeData(
         elevation: 2,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

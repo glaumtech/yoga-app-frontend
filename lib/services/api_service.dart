@@ -45,7 +45,10 @@ class APIService {
       } else if (isAuthEndpoint) {
         log('----Skipping token for auth endpoint: $url');
       }
-      log('----BODY---$body');
+      // OAuth calls carry one-time Google codes: never log their bodies.
+      if (!url.contains('/oauth/') && !url.contains('/oauth-client')) {
+        log('----BODY---$body');
+      }
 
       http.Response result;
       final fullUrl = BaseUrl.baseUrl + url;
@@ -209,6 +212,7 @@ class APIService {
             success: false,
             message: message ?? 'Request failed',
             statusCode: response.statusCode,
+            errorCode: parsed['errorCode']?.toString(),
           );
         }
 

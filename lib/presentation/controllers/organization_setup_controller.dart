@@ -38,6 +38,20 @@ class OrganizationSetupController extends GetxController {
   final RxBool isProcessingPayment = false.obs;
   final RxString selectedCheckoutMethod = 'RAZORPAY'.obs;
 
+  /// True when opened from the public "Register Organization" page.
+  /// Public visitors must pay online; the offline "Cash" option is staff-only.
+  bool isPublicRegistration = false;
+
+  /// Set after a successful public registration, so the screen can show a
+  /// confirmation with the login usernames (form fields are reset by then).
+  final RxString registeredOrganizationName = ''.obs;
+  final RxList<String> registeredAdminUsernames = <String>[].obs;
+
+  void clearRegistrationResult() {
+    registeredOrganizationName.value = '';
+    registeredAdminUsernames.clear();
+  }
+
   final RxBool isLoading = false.obs;
   final RxString errorMessage = ''.obs;
 
@@ -75,6 +89,10 @@ class OrganizationSetupController extends GetxController {
   final TextEditingController branchNameController = TextEditingController();
   final TextEditingController branchCodeController = TextEditingController();
   final TextEditingController commencingYearController =
+      TextEditingController();
+  final TextEditingController participantCodePrefixController =
+      TextEditingController();
+  final TextEditingController paymentCodePrefixController =
       TextEditingController();
   final TextEditingController emailController = TextEditingController();
   final TextEditingController phoneNoController = TextEditingController();
@@ -154,6 +172,8 @@ class OrganizationSetupController extends GetxController {
     branchNameController.dispose();
     branchCodeController.dispose();
     commencingYearController.dispose();
+    participantCodePrefixController.dispose();
+    paymentCodePrefixController.dispose();
     emailController.dispose();
     phoneNoController.dispose();
     mobileNoController.dispose();
@@ -365,6 +385,8 @@ class OrganizationSetupController extends GetxController {
     branchNameController.clear();
     branchCodeController.clear();
     commencingYearController.clear();
+    participantCodePrefixController.clear();
+    paymentCodePrefixController.clear();
     emailController.clear();
     phoneNoController.clear();
     mobileNoController.clear();
@@ -783,6 +805,10 @@ class OrganizationSetupController extends GetxController {
       gstNumber: gstNumberController.text.trim().isEmpty
           ? null
           : gstNumberController.text.trim().toUpperCase(),
+      participantCodePrefix: _normalizedCodePrefix(
+        participantCodePrefixController.text,
+      ),
+      paymentCodePrefix: _normalizedCodePrefix(paymentCodePrefixController.text),
     );
 
     return OrganizationSetupFoundationRequestModel(
@@ -825,6 +851,7 @@ class OrganizationSetupController extends GetxController {
       branchAdminUser: _buildBranchAdminUserRequest(),
       orgAdminPermissionIds: orgAdminPermissionIds.toList()..sort(),
       branchAdminPermissionIds: branchAdminPermissionIds.toList()..sort(),
+      setupToken: foundation.setupToken,
     );
   }
 
@@ -838,7 +865,45 @@ class OrganizationSetupController extends GetxController {
       errorMessage.value = orgName;
       return false;
     }
+    final participantCodeErr = _codePrefixValidator(
+      participantCodePrefixController.text,
+      fieldName: 'Participant code',
+      required: false,
+    );
+    if (participantCodeErr != null) {
+      errorMessage.value = participantCodeErr;
+      return false;
+    }
+    final paymentCodeErr = _codePrefixValidator(
+      paymentCodePrefixController.text,
+      fieldName: 'Payment code',
+      required: false,
+    );
+    if (paymentCodeErr != null) {
+      errorMessage.value = paymentCodeErr;
+      return false;
+    }
     return true;
+  }
+
+  String? _codePrefixValidator(
+    String? value, {
+    required String fieldName,
+    bool required = false,
+  }) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return required ? '$fieldName is required' : null;
+    }
+    if (!RegExp(r'^[A-Za-z0-9]{1,10}$').hasMatch(text)) {
+      return '$fieldName must be 1–10 letters or digits';
+    }
+    return null;
+  }
+
+  String? _normalizedCodePrefix(String raw) {
+    final text = raw.trim().toUpperCase();
+    return text.isEmpty ? null : text;
   }
 
   bool validateDocumentStep() {
@@ -973,6 +1038,13 @@ class OrganizationSetupController extends GetxController {
   void _finishSetup(String organizationName) {
     subscriptionPaymentCompleted.value = true;
     adminsCreated.value = true;
+    if (isPublicRegistration) {
+      // Only the admin account the user filled in. The org admin account is
+      // generated in the background with a password the user never sees.
+      final username = branchAdminUserNameController.text.trim();
+      registeredAdminUsernames.assignAll([if (username.isNotEmpty) username]);
+      registeredOrganizationName.value = organizationName;
+    }
     SnackbarHelper.show(
       title: 'Success',
       message: 'Setup completed for $organizationName',
@@ -1043,6 +1115,9 @@ class OrganizationSetupController extends GetxController {
 
   Future<bool> completeSubscriptionPayment() async {
     if (!validatePlanStep()) return false;
+    if (isPublicRegistration && selectedCheckoutMethod.value == 'CASH') {
+      selectedCheckoutMethod.value = 'RAZORPAY';
+    }
     final packageId = selectedPackageId.value!;
 
     try {

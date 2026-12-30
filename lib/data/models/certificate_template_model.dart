@@ -47,6 +47,29 @@ class CertificateTemplateModel {
   /// Main body: plain text or HTML from the template designer (server-defined).
   final String templateBody;
 
+  /// Master categories this template is used for. Empty = general template
+  /// (used for every category that has no template of its own).
+  final List<int> categoryIds;
+
+  /// Read-only display names for [categoryIds] (from the server).
+  final List<String> categoryNames;
+
+  bool get isCategorySpecific => categoryIds.isNotEmpty;
+
+  /// Download option: all participants of the template's competition /
+  /// categories can download a participation certificate.
+  final bool participationCertificateEnabled;
+
+  /// Download option: prize winners (top participants) can download their own
+  /// prize certificate.
+  final bool winnerCertificateEnabled;
+
+  /// Optional competition scope. Null = used for every competition.
+  final int? competitionId;
+
+  /// Read-only display name for [competitionId] (from the server).
+  final String competitionName;
+
   const CertificateTemplateModel({
     this.id,
     this.branchId,
@@ -82,6 +105,12 @@ class CertificateTemplateModel {
     this.templateName = '',
     this.certificateType = 'prize_winner',
     this.templateBody = '',
+    this.categoryIds = const [],
+    this.categoryNames = const [],
+    this.competitionId,
+    this.competitionName = '',
+    this.participationCertificateEnabled = true,
+    this.winnerCertificateEnabled = false,
   });
 
   CertificateTemplateModel copyWith({
@@ -119,6 +148,12 @@ class CertificateTemplateModel {
     String? templateName,
     String? certificateType,
     String? templateBody,
+    List<int>? categoryIds,
+    List<String>? categoryNames,
+    int? competitionId,
+    String? competitionName,
+    bool? participationCertificateEnabled,
+    bool? winnerCertificateEnabled,
   }) {
     return CertificateTemplateModel(
       id: id ?? this.id,
@@ -163,6 +198,14 @@ class CertificateTemplateModel {
       templateName: templateName ?? this.templateName,
       certificateType: certificateType ?? this.certificateType,
       templateBody: templateBody ?? this.templateBody,
+      categoryIds: categoryIds ?? this.categoryIds,
+      categoryNames: categoryNames ?? this.categoryNames,
+      competitionId: competitionId ?? this.competitionId,
+      competitionName: competitionName ?? this.competitionName,
+      participationCertificateEnabled: participationCertificateEnabled ??
+          this.participationCertificateEnabled,
+      winnerCertificateEnabled:
+          winnerCertificateEnabled ?? this.winnerCertificateEnabled,
     );
   }
 
@@ -219,6 +262,23 @@ class CertificateTemplateModel {
           ? 'prize_winner'
           : readStr('certificateType'),
       templateBody: readStr('templateBody'),
+      categoryIds: (json['categoryIds'] is List)
+          ? (json['categoryIds'] as List)
+                .map((e) => e is num ? e.toInt() : int.tryParse('$e'))
+                .whereType<int>()
+                .toList()
+          : const [],
+      categoryNames: (json['categoryNames'] is List)
+          ? (json['categoryNames'] as List).map((e) => '$e').toList()
+          : const [],
+      competitionId: json['competitionId'] is num
+          ? (json['competitionId'] as num).toInt()
+          : int.tryParse('${json['competitionId'] ?? ''}'),
+      competitionName: readStr('competitionName'),
+      participationCertificateEnabled:
+          readBool(json['participationCertificateEnabled'], true),
+      winnerCertificateEnabled:
+          readBool(json['winnerCertificateEnabled'], false),
     );
   }
 
@@ -231,6 +291,10 @@ class CertificateTemplateModel {
       'defaultTemplate': isDefault,
       'templateName': templateName,
       'templateBody': templateBody,
+      'categoryIds': categoryIds,
+      'competitionId': competitionId,
+      'participationCertificateEnabled': participationCertificateEnabled,
+      'winnerCertificateEnabled': winnerCertificateEnabled,
     };
   }
 }

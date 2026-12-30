@@ -588,6 +588,7 @@ class _AssignPermissionTab extends StatelessWidget {
                     return const Center(child: CircularProgressIndicator());
                   }
                   return DropdownButtonFormField<int>(
+                    isExpanded: true,
                     key: ValueKey(controller.selectedUserTypeId.value),
                     initialValue: controller.selectedUserTypeId.value,
                     decoration: _dropdownDecoration(

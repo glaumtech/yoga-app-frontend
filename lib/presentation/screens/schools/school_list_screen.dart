@@ -367,6 +367,7 @@ class SchoolListScreen extends StatelessWidget {
   }) {
     if (isLoading) {
       return DropdownButtonFormField<String>(
+        isExpanded: true,
         value: null,
         decoration: InputDecoration(
           labelText: labelText,
@@ -399,6 +400,7 @@ class SchoolListScreen extends StatelessWidget {
     final allItems = [selectAllLabel, ...items];
 
     return DropdownButtonFormField<String>(
+      isExpanded: true,
       value: value != null && value.isNotEmpty ? value : null,
       decoration: InputDecoration(
         labelText: labelText,
@@ -419,6 +421,8 @@ class SchoolListScreen extends StatelessWidget {
           value: isSelectAll ? '' : item,
           child: Text(
             item,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: isMobile ? 14 : 16,
               fontWeight: isSelectAll ? FontWeight.bold : FontWeight.normal,
@@ -455,7 +459,7 @@ class SchoolListScreen extends StatelessWidget {
                   });
                 },
                 decoration: InputDecoration(
-                  hintText: 'Search by name, address, district, or state...',
+                  hintText: 'Search by name, address, district, state, or pincode...',
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: Obx(() {
                     if (controller.searchQuery.value.isNotEmpty) {

@@ -48,11 +48,22 @@ class AppRoutes {
   }
 
   /// User-facing participant registration for a competition (anyone can access).
+  /// Uses opaque [registrationCode], not sequential competition id.
   static const String registerCompetition =
-      '/register/competition/:competitionId';
-  static String registerCompetitionPath(String competitionId) =>
-      '/register/competition/$competitionId';
+      '/register/competition/:registrationCode';
+  static String registerCompetitionPath(String registrationCode) =>
+      '/register/competition/$registrationCode';
 
+  /// Public registration form opened in edit mode for an existing registration.
+  static String registerCompetitionEditPath(
+    String registrationCode, {
+    required String registrationId,
+  }) {
+    return Uri(
+      path: '/register/competition/$registrationCode',
+      queryParameters: {'edit': registrationId},
+    ).toString();
+  }
   /// Public participant video URL / file upload.
   static const String participantVideoUpload = '/register/video-upload';
   static const String participantVideoUploadWithRegNo =
@@ -98,12 +109,27 @@ class AppRoutes {
     ).toString();
   }
   static const String settings = '/admin/settings';
+  /// Standalone Google Drive setup guide (opened in a new browser tab).
+  static const String googleDriveGuide = '/help/google-drive-guide';
+  static const String settingsCertificateTab = 'certificate';
+  static const String settingsGoogleDriveGuideTab = 'google-drive-guide';
+
+  static String settingsPath({String? tab}) {
+    final requestedTab = tab?.trim();
+    if (requestedTab == null || requestedTab.isEmpty) return settings;
+    return Uri(
+      path: settings,
+      queryParameters: {'tab': requestedTab},
+    ).toString();
+  }
+
   static const String sponsors = '/admin/sponsors';
   static const String userManagement = '/admin/users';
   static const String usersList = '/admin/users/list';
   static const String createCompetition = '/admin/competitions/create';
   static const String participantManagement = '/admin/participants';
   static const String schoolsList = '/admin/schools';
+  static const String queueAdmin = '/admin/queue';
 
   // Jury
   static const String juryLogin = '/jury/login';
@@ -113,4 +139,7 @@ class AppRoutes {
   static const String organizationSetup = '/organization/setup';
   static const String organizationUpdate = '/organization/update';
   static const String organizationComplete = '/organization/complete';
+
+  /// Public self-service onboarding for new organizers (no login required).
+  static const String registerOrganization = '/register-organization';
 }
